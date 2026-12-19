@@ -1,0 +1,7 @@
+* text=auto
+*.go text eol=lf
+*.woff2 binary
+*.png binary
+*.ico binary
+/frontend/wailsjs/** linguist-generated=true
+/frontend/package-lock.json linguist-generated=true

@@ -1,0 +1,1 @@
+Keeps frontend/dist present for go:embed. Vite copies this file there.

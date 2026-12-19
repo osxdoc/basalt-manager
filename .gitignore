@@ -1,0 +1,21 @@
+# Build output
+/build/bin/
+*.exe
+/frontend/dist/*
+!/frontend/dist/.gitkeep
+/frontend/package.json.md5
+node_modules/
+
+# Local data of a running manager: holds paths and the API key
+manager_state.json
+/configs/
+/models/
+*.basalt
+*.key
+.env*
+
+# Editors and tools
+.vscode/
+.idea/
+.claude/settings.local.json
+*.log

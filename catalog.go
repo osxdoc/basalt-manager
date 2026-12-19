@@ -1,0 +1,651 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+var hfRepoRe = regexp.MustCompile(`huggingface\.co/([^/]+/[^/]+)`)
+
+func repoIDFromURL(packURL string) string {
+	m := hfRepoRe.FindStringSubmatch(packURL)
+	if len(m) > 1 {
+		return m[1]
+	}
+	return ""
+}
+
+func formatBytes(b int64) string {
+	if b <= 0 {
+		return "-"
+	}
+	const gb = 1e9
+	const mb = 1e6
+	if float64(b) >= gb {
+		return fmt.Sprintf("%.2f GB", float64(b)/gb)
+	}
+	return fmt.Sprintf("%.1f MB", float64(b)/mb)
+}
+
+// nominalRAMGB maps OS-reported usable GiB (e.g. 61.4 GiB on a 64 GB Windows system
+// due to hardware/iGPU reservation) to its nominal installed RAM class.
+func nominalRAMGB(usableGiB float64) float64 {
+	if usableGiB <= 0 {
+		return 64.0
+	}
+	tiers := []float64{16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512}
+	for _, tier := range tiers {
+		if usableGiB >= tier*0.90 && usableGiB <= tier*1.05 {
+			return tier
+		}
+	}
+	return math.Round(usableGiB)
+}
+
+func recommendedDefaultFile(entryID string, hint CatalogHint, hw HardwareInfo) string {
+	ramGB := nominalRAMGB(hw.RAMTotalGB)
+	vramGB := 16.0
+	if hw.GPU.TotalMiB > 0 {
+		vramGB = math.Max(8.0, math.Round(float64(hw.GPU.TotalMiB)/1024.0))
+	}
+	switch entryID {
+	case "Qwen3.8-Flash-Next":
+		if ramGB >= 96 {
+			return "Qwen3.8-FN-NVFP4-DQ6_K.basalt"
+		}
+		return "Qwen3.8-FN-UD-IQ3_XXS.basalt"
+	case "Qwen4-35B-A3B-STQ":
+		if vramGB >= 16 {
+			return "Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt"
+		}
+		if vramGB >= 12 {
+			return "Qwen4-35B-A3B-STQ-2.750bpw-12GB.basalt"
+		}
+		return "Qwen4-35B-A3B-STQ-2.500bpw-8GB.basalt"
+	}
+	return hint.DefaultFile
+}
+
+func (a *App) hardwareFitFor(entry CatalogEntryRaw, hw HardwareInfo) (string, string) {
+	hint, hasHint := catalogHints[entry.ID]
+	vramGB := 16.0
+	if hw.GPU.TotalMiB > 0 {
+		vramGB = math.Max(8.0, math.Round(float64(hw.GPU.TotalMiB)/1024.0))
+	}
+	ramGB := nominalRAMGB(hw.RAMTotalGB)
+
+	minVRAM := 16.0
+	recRAM := 32.0
+	if hasHint {
+		minVRAM = hint.MinVRAMGB
+		recRAM = hint.RecRAMGB
+	}
+
+	if !entry.ExpertsInRAM && minVRAM > vramGB {
+		return fmt.Sprintf("Zu groß (braucht >= %.0f GB VRAM)", minVRAM), "no"
+	}
+	if entry.ID == "Qwen3.8-Flash-Next" {
+		if ramGB >= 96 {
+			return "Ideal (NVFP4-DQ6_K ohne Spill)", "ideal"
+		}
+		if ramGB >= 64 {
+			return "Gut geeignet (UD-IQ3_XXS / IQ4_XS)", "ideal"
+		}
+		return "Zu knapp (braucht >= 64 GB RAM)", "no"
+	}
+	if strings.HasPrefix(entry.ID, "DeepSeek-V4.1-Flash") {
+		if ramGB >= 128 {
+			return "Ideal (0% Spill bei UD-IQ1_M / STQ-1.75bpw)", "ideal"
+		}
+		if ramGB >= 64 {
+			return "Lauffähig mit NVMe-Spill (empf. 128 GB RAM)", "hard"
+		}
+		return "Zu groß (braucht >= 64 GB RAM + NVMe)", "no"
+	}
+	if recRAM > ramGB*2 {
+		return fmt.Sprintf("Zu groß (empf. %.0f GB RAM, extremer Spill)", recRAM), "no"
+	}
+	if recRAM > ramGB {
+		return fmt.Sprintf("Grenzwertig (empf. %.0f GB RAM, SSD-Spill)", recRAM), "hard"
+	}
+	return "Ideal für deine Hardware", "ideal"
+}
+
+func isCatalogEntryInstalled(entryID, defaultFile string, localNames []string) bool {
+	for _, ln := range localNames {
+		if defaultFile != "" && strings.ToLower(defaultFile) == ln {
+			return true
+		}
+	}
+
+	normName := func(s string) string {
+		return strings.NewReplacer("-", "", "_", "", ".", "", " ", "").Replace(strings.ToLower(s))
+	}
+
+	// Variant-aware matching for Qwen4-35B-A3B and DeepSeek-V4.1-Flash packs
+	switch entryID {
+	case "Qwen4-35B-A3B-STQ":
+		for _, ln := range localNames {
+			normLn := normName(ln)
+			if strings.Contains(normLn, "qwen435b") && strings.Contains(normLn, "stq") {
+				return true
+			}
+		}
+		return false
+	case "Qwen4-35B-A3B-Unbound":
+		for _, ln := range localNames {
+			normLn := normName(ln)
+			if strings.Contains(normLn, "qwen435b") && strings.Contains(normLn, "unbound") {
+				return true
+			}
+		}
+		return false
+	case "Qwen4-35B-A3B-Abliterated":
+		for _, ln := range localNames {
+			normLn := normName(ln)
+			if strings.Contains(normLn, "qwen435b") && (strings.Contains(normLn, "abliterated") || strings.Contains(normLn, "sc117")) {
+				return true
+			}
+		}
+		return false
+	case "Qwen4-35B-A3B":
+		for _, ln := range localNames {
+			normLn := normName(ln)
+			if strings.Contains(normLn, "qwen435b") &&
+				!strings.Contains(normLn, "stq") &&
+				!strings.Contains(normLn, "unbound") &&
+				!strings.Contains(normLn, "abliterated") &&
+				!strings.Contains(normLn, "uncensored") &&
+				!strings.Contains(normLn, "heretic") {
+				return true
+			}
+		}
+		return false
+	case "DeepSeek-V4.1-Flash-1214":
+		for _, ln := range localNames {
+			normLn := normName(ln)
+			if strings.Contains(normLn, "deepseek") && strings.Contains(normLn, "1214") {
+				return true
+			}
+		}
+		return false
+	case "DeepSeek-V4.1-Flash-1017-STQ":
+		for _, ln := range localNames {
+			normLn := normName(ln)
+			if strings.Contains(normLn, "deepseek") && strings.Contains(normLn, "stq") && !strings.Contains(normLn, "1214") {
+				return true
+			}
+		}
+		return false
+	case "DeepSeek-V4.1-Flash":
+		for _, ln := range localNames {
+			normLn := normName(ln)
+			if strings.Contains(normLn, "deepseek") && !strings.Contains(normLn, "1214") && !strings.Contains(normLn, "stq") {
+				return true
+			}
+		}
+		return false
+	}
+
+	token := normName(entryID)
+	tokenPrefix := token
+	if len(tokenPrefix) > 8 {
+		tokenPrefix = tokenPrefix[:8]
+	}
+	for _, ln := range localNames {
+		normLn := normName(ln)
+		if (tokenPrefix != "" && strings.Contains(normLn, tokenPrefix)) ||
+			(entryID == "Qwen3.8-Flash-Next" && strings.Contains(normLn, "qwen38fn")) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) LoadCatalog() []CatalogItem {
+	a.mu.RLock()
+	basaltDir := a.basaltDir
+	hw := a.hwInfo
+	localModels := make([]LocalModel, len(a.localModels))
+	copy(localModels, a.localModels)
+	a.mu.RUnlock()
+
+	catFile := filepath.Join(basaltDir, "docs", "models", "models.json")
+	rawBytes, err := os.ReadFile(catFile)
+	if err != nil {
+		return []CatalogItem{}
+	}
+
+	var parsed struct {
+		Models []CatalogEntryRaw `json:"models"`
+	}
+	if err := json.Unmarshal(rawBytes, &parsed); err != nil {
+		return []CatalogItem{}
+	}
+
+	seenIDs := make(map[string]bool, len(parsed.Models))
+	mergedEntries := make([]CatalogEntryRaw, 0, len(parsed.Models)+len(communityCatalogEntries))
+	for _, entry := range parsed.Models {
+		// Insert newer DeepSeek-V4.1-Flash-1214 BEFORE older 1017 entry
+		if entry.ID == "DeepSeek-V4.1-Flash" {
+			for _, comm := range communityCatalogEntries {
+				if comm.ID == "DeepSeek-V4.1-Flash-1214" && !seenIDs[comm.ID] {
+					seenIDs[comm.ID] = true
+					mergedEntries = append(mergedEntries, comm)
+				}
+			}
+		}
+		seenIDs[entry.ID] = true
+		mergedEntries = append(mergedEntries, entry)
+		// Insert curated Qwen4-35B-A3B community packs directly after official Qwen4-35B-A3B
+		if entry.ID == "Qwen4-35B-A3B" {
+			for _, comm := range communityCatalogEntries {
+				if strings.HasPrefix(comm.ID, "Qwen4-35B-A3B-") && !seenIDs[comm.ID] {
+					seenIDs[comm.ID] = true
+					mergedEntries = append(mergedEntries, comm)
+				}
+			}
+		}
+		// Insert remaining DeepSeek community packs right after DeepSeek-V4.1-Flash
+		if entry.ID == "DeepSeek-V4.1-Flash" {
+			for _, comm := range communityCatalogEntries {
+				if strings.HasPrefix(comm.ID, "DeepSeek-V4.1-Flash-") && !seenIDs[comm.ID] {
+					seenIDs[comm.ID] = true
+					mergedEntries = append(mergedEntries, comm)
+				}
+			}
+		}
+	}
+	for _, comm := range communityCatalogEntries {
+		if !seenIDs[comm.ID] {
+			seenIDs[comm.ID] = true
+			mergedEntries = append(mergedEntries, comm)
+		}
+	}
+
+	localNames := make([]string, len(localModels))
+	for i, m := range localModels {
+		localNames[i] = strings.ToLower(m.FileName)
+	}
+
+	items := make([]CatalogItem, 0, len(mergedEntries))
+	for _, entry := range mergedEntries {
+		hint, hasHint := catalogHints[entry.ID]
+		if entry.Pack == "" {
+			entry.Pack = hint.Pack
+		}
+		sizeLabel := "-"
+		sizeGB := 0.0
+		if hasHint && hint.SizeGB > 0 {
+			sizeGB = hint.SizeGB
+			sizeLabel = fmt.Sprintf("%.1f GB", hint.SizeGB)
+		}
+
+		ctxLabel := "-"
+		if entry.MaxContext >= 1048576 {
+			ctxLabel = "1M"
+		} else if entry.MaxContext > 0 {
+			ctxLabel = fmt.Sprintf("%dK", entry.MaxContext/1024)
+		}
+
+		fitText, fitLevel := a.hardwareFitFor(entry, hw)
+		defaultFile := recommendedDefaultFile(entry.ID, hint, hw)
+		if entry.ID == "Qwen3.8-Flash-Next" && nominalRAMGB(hw.RAMTotalGB) >= 96 {
+			sizeGB = 131.7
+			sizeLabel = "131.7 GB"
+		} else if entry.ID == "Qwen4-35B-A3B-STQ" {
+			switch defaultFile {
+			case "Qwen4-35B-A3B-STQ-2.750bpw-12GB.basalt":
+				sizeGB = 25.6
+				sizeLabel = "25.6 GB"
+			case "Qwen4-35B-A3B-STQ-2.500bpw-8GB.basalt":
+				sizeGB = 24.7
+				sizeLabel = "24.7 GB"
+			}
+		}
+
+		installed := isCatalogEntryInstalled(entry.ID, defaultFile, localNames)
+
+		items = append(items, CatalogItem{
+			ID:           entry.ID,
+			Name:         entry.Name,
+			Type:         strings.ToUpper(entry.Type),
+			MaxContext:   entry.MaxContext,
+			CtxLabel:     ctxLabel,
+			Input:        entry.Input,
+			MaxGPUs:      entry.MaxGPUs,
+			ExpertsInRAM: entry.ExpertsInRAM,
+			Pack:         entry.Pack,
+			RepoID:       repoIDFromURL(entry.Pack),
+			Guide:        entry.Guide,
+			SizeGB:       sizeGB,
+			SizeLabel:    sizeLabel,
+			DefaultFile:  defaultFile,
+			Note:         hint.Note,
+			FitText:      fitText,
+			FitLevel:     fitLevel,
+			Installed:    installed,
+		})
+	}
+	fitRank := map[string]int{"ideal": 0, "tight": 1, "hard": 2, "no": 3}
+	sort.SliceStable(items, func(i, j int) bool {
+		ri, okI := fitRank[items[i].FitLevel]
+		if !okI {
+			ri = 4
+		}
+		rj, okJ := fitRank[items[j].FitLevel]
+		if !okJ {
+			rj = 4
+		}
+		if ri != rj {
+			return ri < rj
+		}
+		if items[i].Installed != items[j].Installed {
+			return items[i].Installed
+		}
+		return false
+	})
+	return items
+}
+
+func (a *App) FetchHFFiles(repoID string) ([]HFFile, error) {
+	repoID = strings.TrimSpace(repoID)
+	if repoID == "" {
+		return nil, errors.New("Kein Hugging-Face-Repository angegeben.")
+	}
+	apiURL := fmt.Sprintf("https://huggingface.co/api/models/%s/tree/main", repoID)
+	client := &http.Client{Timeout: 20 * time.Second}
+	req, err := http.NewRequest("GET", apiURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Basalt-Manager/"+AppVersion)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("Hugging Face API Status %d", resp.StatusCode)
+	}
+
+	var entries []struct {
+		Type string `json:"type"`
+		Path string `json:"path"`
+		Size int64  `json:"size"`
+		LFS  *struct {
+			Size int64 `json:"size"`
+		} `json:"lfs"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&entries); err != nil {
+		return nil, err
+	}
+
+	var files []HFFile
+	for _, e := range entries {
+		if e.Type == "file" && strings.HasSuffix(strings.ToLower(e.Path), ".basalt") {
+			sz := e.Size
+			if e.LFS != nil && e.LFS.Size > 0 {
+				sz = e.LFS.Size
+			}
+			files = append(files, HFFile{
+				Path:      e.Path,
+				SizeBytes: sz,
+				SizeLabel: formatBytes(sz),
+			})
+		}
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files, nil
+}
+
+func (a *App) CancelDownload() error {
+	a.dlMu.Lock()
+	cancel := a.dlCancel
+	a.dlMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return nil
+}
+
+func (a *App) DownloadModel(repoID, filename string) error {
+	repoID = strings.TrimSpace(repoID)
+	filename = strings.TrimSpace(filename)
+	if repoID == "" || filename == "" {
+		return errors.New("Repository oder Dateiname fehlt.")
+	}
+	if strings.Contains(filename, "..") {
+		return errors.New("Ungültiger Dateiname.")
+	}
+
+	a.dlMu.Lock()
+	if a.dlActive {
+		a.dlMu.Unlock()
+		return errors.New("Es läuft bereits ein Modell-Download.")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.dlActive = true
+	a.dlCancel = cancel
+	a.dlMu.Unlock()
+
+	a.mu.RLock()
+	modelsDir := a.modelsDir
+	a.mu.RUnlock()
+
+	if err := os.MkdirAll(modelsDir, 0755); err != nil {
+		a.dlMu.Lock()
+		a.dlActive = false
+		a.dlCancel = nil
+		a.dlMu.Unlock()
+		return err
+	}
+
+	go a.runModelDownload(ctx, repoID, filename, modelsDir)
+	return nil
+}
+
+func (a *App) runModelDownload(ctx context.Context, repoID, filename, modelsDir string) {
+	defer func() {
+		a.dlMu.Lock()
+		a.dlActive = false
+		a.dlCancel = nil
+		a.dlMu.Unlock()
+	}()
+
+	baseName := filepath.Base(filename)
+	finalPath := filepath.Join(modelsDir, baseName)
+	partPath := finalPath + ".part"
+
+	var existing int64
+	if st, err := os.Stat(partPath); err == nil {
+		existing = st.Size()
+	}
+
+	// Build URL safely preserving path segments
+	segments := strings.Split(filename, "/")
+	for i, s := range segments {
+		segments[i] = url.PathEscape(s)
+	}
+	dlURL := fmt.Sprintf("https://huggingface.co/%s/resolve/main/%s", repoID, strings.Join(segments, "/"))
+
+	a.emitLog(fmt.Sprintf("[download] Starte Download: %s / %s -> %s", repoID, filename, finalPath), "accent")
+	a.emitEvent("download:progress", DownloadProgress{
+		Active:   true,
+		RepoID:   repoID,
+		FileName: baseName,
+		Status:   "Verbinde mit Hugging Face...",
+	})
+
+	req, err := http.NewRequestWithContext(ctx, "GET", dlURL, nil)
+	if err != nil {
+		a.emitDownloadError(repoID, baseName, err)
+		return
+	}
+	req.Header.Set("User-Agent", "Basalt-Manager/"+AppVersion)
+	if existing > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", existing))
+		a.emitLog(fmt.Sprintf("[download] Setze unterbrochenen Download fort ab %.2f GB...", float64(existing)/1e9), "info")
+	}
+
+	client := &http.Client{Timeout: 0}
+	resp, err := client.Do(req)
+	if err != nil {
+		a.emitDownloadError(repoID, baseName, err)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		// Already fully downloaded? Re-request without Range to verify
+		_ = os.Remove(partPath)
+		existing = 0
+		a.emitDownloadError(repoID, baseName, errors.New("Teil-Datei ungültig, wurde zurückgesetzt — bitte erneut starten."))
+		return
+	}
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+		a.emitDownloadError(repoID, baseName, fmt.Errorf("HTTP %d von Hugging Face", resp.StatusCode))
+		return
+	}
+
+	var totalBytes int64
+	var openFlags int
+	if resp.StatusCode == http.StatusPartialContent {
+		totalBytes = existing + resp.ContentLength
+		openFlags = os.O_WRONLY | os.O_APPEND | os.O_CREATE
+	} else {
+		existing = 0
+		totalBytes = resp.ContentLength
+		openFlags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	}
+
+	f, err := os.OpenFile(partPath, openFlags, 0644)
+	if err != nil {
+		a.emitDownloadError(repoID, baseName, err)
+		return
+	}
+
+	buf := make([]byte, 512*1024)
+	downloaded := existing
+	sessionBytes := int64(0)
+	startTime := time.Now()
+	lastEmit := time.Now()
+
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, wErr := f.Write(buf[:n]); wErr != nil {
+				_ = f.Close()
+				a.emitDownloadError(repoID, baseName, wErr)
+				return
+			}
+			downloaded += int64(n)
+			sessionBytes += int64(n)
+
+			if time.Since(lastEmit) >= 220*time.Millisecond {
+				lastEmit = time.Now()
+				elapsed := time.Since(startTime).Seconds()
+				speedMBs := 0.0
+				if elapsed > 0.2 {
+					speedMBs = (float64(sessionBytes) / 1e6) / elapsed
+				}
+				pct := 0.0
+				eta := 0
+				if totalBytes > 0 {
+					pct = math.Min(99.9, (float64(downloaded)/float64(totalBytes))*100.0)
+					if speedMBs > 0.01 {
+						remMB := float64(totalBytes-downloaded) / 1e6
+						eta = int(remMB / speedMBs)
+					}
+				}
+				a.emitEvent("download:progress", DownloadProgress{
+					Active:          true,
+					RepoID:          repoID,
+					FileName:        baseName,
+					DownloadedBytes: downloaded,
+					TotalBytes:      totalBytes,
+					Percent:         math.Round(pct*10) / 10,
+					SpeedMBs:        math.Round(speedMBs*10) / 10,
+					ETASeconds:      eta,
+					Status:          fmt.Sprintf("Lade %s (%.1f MB/s)...", baseName, speedMBs),
+				})
+			}
+		}
+
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			_ = f.Close()
+			if errors.Is(ctx.Err(), context.Canceled) {
+				a.emitLog(fmt.Sprintf("[download] Abgebrochen (%s — Teil-Datei bleibt zum Fortsetzen erhalten).", baseName), "warn")
+				a.emitEvent("download:progress", DownloadProgress{
+					Active:          false,
+					RepoID:          repoID,
+					FileName:        baseName,
+					DownloadedBytes: downloaded,
+					TotalBytes:      totalBytes,
+					Status:          "Download pausiert / abgebrochen (fortsetzbar).",
+				})
+				return
+			}
+			a.emitDownloadError(repoID, baseName, readErr)
+			return
+		}
+	}
+
+	if err := f.Close(); err != nil {
+		a.emitDownloadError(repoID, baseName, err)
+		return
+	}
+
+	// Replace destination file atomically
+	_ = os.Remove(finalPath)
+	if err := os.Rename(partPath, finalPath); err != nil {
+		a.emitDownloadError(repoID, baseName, err)
+		return
+	}
+
+	mins := time.Since(startTime).Minutes()
+	a.emitLog(fmt.Sprintf("[download] Fertig: %s (%.2f GB in %.1f min)", finalPath, float64(downloaded)/1e9, mins), "ok")
+	a.emitEvent("download:progress", DownloadProgress{
+		Active:          false,
+		RepoID:          repoID,
+		FileName:        baseName,
+		DownloadedBytes: downloaded,
+		TotalBytes:      downloaded,
+		Percent:         100,
+		Status:          fmt.Sprintf("Fertig geladen: %s (%.2f GB)", baseName, float64(downloaded)/1e9),
+		Done:            true,
+	})
+
+	// Automatically rescan local models & refresh catalog
+	models := a.ScanLocalModels()
+	a.emitEvent("models:updated", models)
+	a.emitEvent("catalog:updated", a.LoadCatalog())
+}
+
+func (a *App) emitDownloadError(repoID, filename string, err error) {
+	a.emitLog(fmt.Sprintf("[download] Fehler (%s): %v", filename, err), "err")
+	a.emitEvent("download:progress", DownloadProgress{
+		Active:   false,
+		RepoID:   repoID,
+		FileName: filename,
+		Status:   "Download fehlgeschlagen",
+		Error:    err.Error(),
+	})
+}

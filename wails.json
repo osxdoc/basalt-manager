@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Basalt Manager",
+  "outputfilename": "Basalt-Manager",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "author": {
+    "name": "Basalt Manager",
+    "email": ""
+  },
+  "info": {
+    "companyName": "Basalt Manager",
+    "productName": "Basalt Manager",
+    "productVersion": "2.5.0",
+    "copyright": "MIT License",
+    "comments": "Native Go + Wails Desktop Manager, Embedded WebUI & GitHub In-Place Updater for Basalt"
+  }
+}
