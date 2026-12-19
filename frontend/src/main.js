@@ -282,12 +282,16 @@ function meterHTML(label, used, total) {
   return `<div class="meter"><div><span>${label}</span><span class="num">${gbExact(used)} / ${num(total)} GB</span></div><div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div></div>`;
 }
 
-// Memory and speed, visible in every view.
+// Memory, power and speed, visible in every view.
 function metersHTML() {
   const hw = state.hardware, s = state.server;
   if (!hw) return "";
   const gpus = (hw.gpus?.length ? hw.gpus : [hw.gpu]).filter((g) => g?.totalMib > 0);
-  let html = gpus.map((g, i) => meterHTML(gpus.length > 1 ? tr(`GPU memory ${i + 1}`, `Grafikspeicher ${i + 1}`) : tr("GPU memory", "Grafikspeicher"), g.usedMib / 1024, g.totalMib / 1024)).join("");
+  const power = (g, n) => g.powerW ? `<div class="speed"><div><span>${tr("GPU power", "GPU-Leistung")}${n}</span><span class="num">${num(parseFloat(g.powerW))} W</span></div></div>` : "";
+  let html = gpus.map((g, i) => {
+    const n = gpus.length > 1 ? ` ${i + 1}` : "";
+    return meterHTML(tr("GPU memory", "Grafikspeicher") + n, g.usedMib / 1024, g.totalMib / 1024) + power(g, n);
+  }).join("");
   if (hw.ramTotalGb > 0) html += meterHTML(tr("RAM", "Arbeitsspeicher"), hw.ramUsedGb, hw.ramTotalGb);
   if (s.running && (s.healthState === "ready" || s.healthState === "busy")) {
     const mode = engineMode(), prompt = state.activity?.promptTokens || s.promptTokens;

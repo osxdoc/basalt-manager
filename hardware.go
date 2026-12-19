@@ -89,7 +89,7 @@ func queryAllGPUs() []GPUInfo {
 		power := ""
 		if len(parts) >= 5 {
 			p := strings.TrimSpace(parts[4])
-			if p != "" && p != "[N/A]" && p != "N/A" {
+			if _, err := strconv.ParseFloat(p, 64); err == nil {
 				power = p
 			}
 		}

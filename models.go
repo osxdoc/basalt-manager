@@ -9,7 +9,7 @@ import (
 
 const (
 	AppTitle          = "Basalt Manager"
-	AppVersion        = "2.7.0"
+	AppVersion        = "2.8.0"
 	GitHubRepo        = "jesdga95/basalt"
 	GitHubLatestAPI   = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
 	GitHubReleasesAPI = "https://api.github.com/repos/" + GitHubRepo + "/releases?per_page=6"
