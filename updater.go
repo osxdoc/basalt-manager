@@ -233,13 +233,32 @@ func readDependencySnapshot(dir string) string {
 	return strings.Join(parts, ";")
 }
 
+// clearReleaseDir empties a release folder but keeps cuBLAS, which is not part of
+// a Basalt release: users copy it beside basalt.exe, as Basalt's README says.
+func clearReleaseDir(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, e := range entries {
+		name := strings.ToLower(e.Name())
+		if strings.HasPrefix(name, "cublas") && strings.HasSuffix(name, ".dll") {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func applyBasaltReleaseTree(srcRoot, basaltDir string) error {
 	// Replace Basalt release dirs: bin, serve, docs
 	for _, dname := range basaltReleaseDirs {
 		srcD := filepath.Join(srcRoot, dname)
 		dstD := filepath.Join(basaltDir, dname)
 		if dirExists(srcD) {
-			if err := os.RemoveAll(dstD); err != nil {
+			if err := clearReleaseDir(dstD); err != nil {
 				return fmt.Errorf(tr("Folder '%s' could not be replaced (is a process still running?): %w", "Ordner '%s' konnte nicht ersetzt werden (läuft noch ein Prozess?): %w"), dname, err)
 			}
 			if err := copyDirMerge(srcD, dstD, nil); err != nil {

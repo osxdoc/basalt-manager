@@ -17,7 +17,7 @@ type StartFailure struct {
 
 const serverTailLines = 80
 
-var reErrorPrefix = regexp.MustCompile(`(?i)^(\[[^\]]*\]\s*)?(error:?\s*)?`)
+var reErrorPrefix = regexp.MustCompile(`(?i)^(\[[^\]]*\]\s*|basalt doctor:\s*)?(error:?\s*)?`)
 
 func portFree(port int) bool {
 	for _, host := range []string{"127.0.0.1", "0.0.0.0"} {
@@ -73,6 +73,9 @@ func explainFailure(lines []string, exitCode, port int) StartFailure {
 	last := ""
 	for _, l := range lines {
 		ll := strings.ToLower(l)
+		if strings.Contains(ll, "a problem above stops") { // the doctor's last line; the reason stands before it
+			continue
+		}
 		if strings.Contains(ll, "error") || strings.Contains(ll, "did not load") || strings.Contains(ll, "refused") {
 			last = l
 		}

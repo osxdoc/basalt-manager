@@ -259,6 +259,9 @@ func findUVExe() string {
 			filepath.Join(localApp, "Programs", "uv", "uv.exe"),
 			filepath.Join(localApp, "Microsoft", "WinGet", "Links", "uv.exe"),
 		}
+		// winget may only add this folder to PATH, which a running manager does not see
+		pkgs, _ := filepath.Glob(filepath.Join(localApp, "Microsoft", "WinGet", "Packages", "astral-sh.uv_*", "uv.exe"))
+		candidates = append(candidates, pkgs...)
 		for _, c := range candidates {
 			if fileExists(c) {
 				return c

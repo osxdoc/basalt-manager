@@ -8,6 +8,8 @@ export function CancelTune():Promise<void>;
 
 export function CheckForUpdates():Promise<main.ReleaseInfo>;
 
+export function CheckSetup():Promise<Array<main.SetupIssue>>;
+
 export function ChooseBasaltDir():Promise<string>;
 
 export function ChooseModelsDir():Promise<string>;

@@ -1286,3 +1286,32 @@ func TestV090FeaturesMistral5AndReclaim(t *testing.T) {
 		}
 	}
 }
+
+func TestUseBasaltDirChecksAndMovesModelsFolder(t *testing.T) {
+	root := t.TempDir()
+	good, stray := filepath.Join(root, "basalt"), filepath.Join(root, "downloads")
+	for _, d := range []string{filepath.Join(good, "bin"), filepath.Join(stray, "models")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(good, "bin", "basalt.exe"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{basaltDir: stray, modelsDir: filepath.Join(stray, "models"), stateFile: filepath.Join(root, "state.json")}
+	if a.useBasaltDir(stray) == nil {
+		t.Fatal("a folder without bin\\basalt.exe must be refused")
+	}
+	if err := a.useBasaltDir(good); err != nil || a.basaltDir != good || a.modelsDir != filepath.Join(good, "models") {
+		t.Fatalf("got %v, %s, %s", err, a.basaltDir, a.modelsDir)
+	}
+	// a models folder with packs in it stays
+	own := filepath.Join(stray, "models")
+	if err := os.WriteFile(filepath.Join(own, "x.basalt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.modelsDir = own
+	if err := a.useBasaltDir(good); err != nil || a.modelsDir != own {
+		t.Fatalf("got %v, %s", err, a.modelsDir)
+	}
+}

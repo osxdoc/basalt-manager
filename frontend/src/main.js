@@ -2,7 +2,7 @@ import "./style.css";
 import { ADVANCED_SECTIONS, DEFAULT_ADVANCED_FORM, isAdvancedFieldModified } from "./optionsSchema.js";
 import {
   CancelDownload, CancelTune, CheckForUpdates, ChooseBasaltDir, ChooseModelsDir, DownloadModel, GetAutoInfo,
-  GetInitialBundle, OpenExternalURL, OpenModelsDir, PreviewConfig, RunPipRequirements, SaveFormState,
+  GetInitialBundle, OpenExternalURL, OpenModelsDir, PreviewConfig, RunPipRequirements, CheckSetup, SaveFormState,
   ScanLocalModels, SetMonitorPort, StartBasaltUpdate, StartServer, StartTune, StopServer,
 } from "../wailsjs/go/main/App";
 import { keptLogs, lang, switchLanguage, tr } from "./lang.js";
@@ -17,6 +17,9 @@ const state = {
   view: "model", // model | add | settings | live
   liveTab: "dashboard",
   ready: false,
+  hasBasalt: true,
+  setup: [],
+  settingUp: false,
   selected: "", // path of the chosen model
   running: "", // path of the model the server was started with
   lastStarted: "",
@@ -302,7 +305,7 @@ function metersHTML() {
   return html;
 }
 
-const footHTML = () => `<button data-act="view" data-arg="settings" aria-current="${state.view === "settings"}">${tr("Settings", "Einstellungen")}${state.release?.isNewer ? `<span class="state">Update</span>` : ""}</button>`;
+const footHTML = () => `<button data-act="view" data-arg="settings" aria-current="${state.view === "settings"}">${tr("Settings", "Einstellungen")}${state.hasBasalt && state.release?.isNewer ? `<span class="state">Update</span>` : ""}</button>`;
 
 const segHTML = (key, options, value, disabled) => `<div class="seg">${options.map(([v, text]) =>
   `<button data-act="choose" data-arg="${key}:${v}" aria-pressed="${String(v) === String(value)}" ${disabled ? "disabled" : ""}>${esc(text)}</button>`).join("")}</div>`;
@@ -361,6 +364,27 @@ function variantText(v) {
   if (v.error) return tr(`${name}: did not run`, `${name}: lief nicht`);
   const last = v.points[v.points.length - 1];
   return tr(`${name}: reads ${num(last.readTps)} and writes ${num(last.writeTps)} tokens per second with a text of ${num(last.promptTokens)} tokens`, `${name}: liest ${num(last.readTps)} und schreibt ${num(last.writeTps)} Token pro Sekunde bei ${num(last.promptTokens)} Token Text`);
+}
+
+// Shown instead of an empty page when the exe does not sit in a Basalt folder.
+function noBasaltHTML() {
+  return `<div class="page"><div class="head"><h1>${tr("Basalt not found", "Basalt nicht gefunden")}</h1><p class="lede">${tr("The manager needs the Basalt engine. Choose the folder you unpacked Basalt into; it holds the folders bin, serve and docs.", "Der Manager braucht die Engine Basalt. Wähle den Ordner, in den du Basalt entpackt hast. Darin liegen die Ordner bin, serve und docs.")}</p></div>
+      <div class="actions"><button class="btn primary" data-act="basaltDir">${tr("Choose Basalt folder", "Basalt-Ordner wählen")}</button><button class="btn" data-act="open" data-arg="https://github.com/jesdga95/basalt/releases/latest">${tr("Get Basalt", "Basalt herunterladen")}</button></div></div>`;
+}
+
+// What `basalt doctor` misses on this PC, shown before the user downloads a model.
+const setupOpen = () => state.setup.length > 0 && !state.running && !state.starting;
+function setupHTML() {
+  const rows = state.setup.map((i) => `<div class="row"><div class="text"><div class="name">${esc(i.title)}</div><div class="muted">${esc(i.detail)}</div></div>${
+    i.action === "python" ? `<button class="btn primary" data-act="setupPython" ${state.settingUp ? "disabled" : ""}>${state.settingUp ? tr("Setting up", "Richtet ein") : tr("Set up", "Einrichten")}</button>`
+      : i.link ? `<button class="btn" data-act="open" data-arg="${esc(i.link)}">${tr("Open page", "Seite öffnen")}</button>` : ""}</div>`).join("");
+  return `<div class="page"><div class="head"><h1>${tr("Almost ready", "Fast fertig")}</h1><p class="lede">${tr("Basalt still needs the following on this PC before it can run a model.", "Damit Basalt ein Modell starten kann, fehlt auf diesem PC noch Folgendes.")}</p></div>
+      <div class="rows">${rows}</div>
+      <div class="actions"><button class="btn primary" data-act="setupCheck" ${state.settingUp ? "disabled" : ""}>${tr("Check again", "Erneut prüfen")}</button><button class="btn outline" data-act="log">${tr("Show log", "Protokoll anzeigen")}</button><button class="link" data-act="setupSkip">${tr("Continue anyway", "Trotzdem weiter")}</button></div></div>`;
+}
+async function checkSetup() {
+  try { state.setup = await CheckSetup() || []; } catch { state.setup = []; }
+  render();
 }
 
 function modelHTML() {
@@ -425,7 +449,10 @@ function updateRow() {
   const r = state.release, u = state.update;
   let note = tr("Updates keep your models and settings.", "Modelle und Einstellungen bleiben bei Updates erhalten.");
   let button = `<button class="btn" data-act="checkUpdate" ${state.checking ? "disabled" : ""}>${state.checking ? tr("Checking …", "Wird geprüft …") : tr("Check for updates", "Nach Updates suchen")}</button>`;
-  if (u?.active) {
+  if (!state.hasBasalt) {
+    note = tr("Choose the Basalt folder first.", "Wähle zuerst den Basalt-Ordner.");
+    button = "";
+  } else if (u?.active) {
     note = tr(`${u.stage} ${Math.round(u.percent || 0)}%`, `${u.stage} ${Math.round(u.percent || 0)} %`);
     button = "";
   } else if (u?.error) note = tr(`Update failed: ${u.error}`, `Update fehlgeschlagen: ${u.error}`);
@@ -509,8 +536,8 @@ function render() {
     draw("#live-tabs", [["dashboard", tr("Load", "Auslastung")], ["monitor", tr("Requests", "Anfragen")]].map(([v, l]) => `<button data-act="liveTab" data-arg="${v}" aria-pressed="${state.liveTab === v}">${l}</button>`).join(""));
     return;
   }
-  draw("#view", state.view === "add" ? addHTML() : state.view === "settings" ? settingsHTML() : modelHTML());
-  const shown = state.view === "model" && modelAt(state.selected);
+  draw("#view", state.view === "settings" ? settingsHTML() : state.ready && !state.hasBasalt ? noBasaltHTML() : setupOpen() ? setupHTML() : state.view === "add" ? addHTML() : modelHTML());
+  const shown = state.view === "model" && state.hasBasalt && !setupOpen() && modelAt(state.selected);
   if (shown) { setField(fieldState(shown)); paintField(); }
   $("#expert").hidden = state.view !== "settings";
   if (state.view === "settings" && !document.activeElement?.id?.startsWith("edit-")) draw("#options", optionsHTML());
@@ -712,9 +739,22 @@ const actions = {
     const dir = await ChooseModelsDir();
     if (dir) { state.modelsDir = dir; setModels(await ScanLocalModels()); }
   },
+  async setupPython() {
+    state.settingUp = true;
+    render();
+    try { await RunPipRequirements(); } catch (err) { state.settingUp = false; render(); toast(String(err)); }
+  },
+  async setupCheck() {
+    await checkSetup();
+    toast(state.setup.length ? tr("Something is still missing.", "Es fehlt noch etwas.") : tr("Everything is there.", "Alles ist da."));
+  },
+  setupSkip() { state.setup = []; render(); },
   async basaltDir() {
-    const dir = await ChooseBasaltDir();
-    if (dir) await loadBundle();
+    try {
+      if (await ChooseBasaltDir()) { await loadBundle(); await checkSetup(); state.release = await CheckForUpdates(); render(); }
+    } catch (err) {
+      toast(String(err));
+    }
   },
   async checkUpdate() {
     state.checking = true;
@@ -817,6 +857,13 @@ function subscribe() {
     if (path) state.selected = path;
     if (state.view === "live") state.view = "model";
     render();
+    checkSetup();
+  });
+  EventsOn("aux:state", async (on) => {
+    if (on || !state.settingUp) return;
+    state.settingUp = false;
+    await checkSetup();
+    toast(state.setup.some((i) => i.id === "python") ? tr("That did not work. The log shows why.", "Das hat nicht geklappt. Das Protokoll zeigt den Grund.") : tr("The Python packages are set up.", "Die Python-Pakete sind eingerichtet."));
   });
   EventsOn("tune:progress", async (t) => {
     state.tune = t.active ? t : null;
@@ -854,6 +901,7 @@ async function loadBundle() {
   const b = await GetInitialBundle();
   state.version = b.installedVersion;
   state.basaltDir = b.basaltDir;
+  state.hasBasalt = b.hasBasalt;
   state.modelsDir = b.modelsDir;
   state.proxyPort = b.webuiProxyPort || 0;
   state.hardware = b.hardware;
@@ -899,6 +947,7 @@ async function init() {
   render();
   try {
     await loadBundle();
+    if (!state.running) checkSetup();
   } catch (err) {
     state.ready = true;
     render();

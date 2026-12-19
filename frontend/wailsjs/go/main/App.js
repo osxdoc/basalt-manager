@@ -14,6 +14,10 @@ export function CheckForUpdates() {
   return window['go']['main']['App']['CheckForUpdates']();
 }
 
+export function CheckSetup() {
+  return window['go']['main']['App']['CheckSetup']();
+}
+
 export function ChooseBasaltDir() {
   return window['go']['main']['App']['ChooseBasaltDir']();
 }

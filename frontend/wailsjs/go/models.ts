@@ -883,6 +883,7 @@ export namespace main {
 	    basaltDir: string;
 	    modelsDir: string;
 	    installedVersion: string;
+	    hasBasalt: boolean;
 	    hasProbe: boolean;
 	    hasUvLock: boolean;
 	    webuiProxyPort: number;
@@ -904,6 +905,7 @@ export namespace main {
 	        this.basaltDir = source["basaltDir"];
 	        this.modelsDir = source["modelsDir"];
 	        this.installedVersion = source["installedVersion"];
+	        this.hasBasalt = source["hasBasalt"];
 	        this.hasProbe = source["hasProbe"];
 	        this.hasUvLock = source["hasUvLock"];
 	        this.webuiProxyPort = source["webuiProxyPort"];
@@ -1052,6 +1054,26 @@ export namespace main {
 	}
 	
 	
+	export class SetupIssue {
+	    id: string;
+	    title: string;
+	    detail: string;
+	    action: string;
+	    link: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SetupIssue(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.detail = source["detail"];
+	        this.action = source["action"];
+	        this.link = source["link"];
+	    }
+	}
 	
 
 }

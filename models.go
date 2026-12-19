@@ -9,7 +9,7 @@ import (
 
 const (
 	AppTitle          = "Basalt Manager"
-	AppVersion        = "2.8.0"
+	AppVersion        = "2.8.1"
 	GitHubRepo        = "jesdga95/basalt"
 	GitHubLatestAPI   = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
 	GitHubReleasesAPI = "https://api.github.com/repos/" + GitHubRepo + "/releases?per_page=6"
@@ -760,6 +760,7 @@ type InitialBundle struct {
 	BasaltDir        string                            `json:"basaltDir"`
 	ModelsDir        string                            `json:"modelsDir"`
 	InstalledVersion string                            `json:"installedVersion"`
+	HasBasalt        bool                              `json:"hasBasalt"`
 	HasProbe         bool                              `json:"hasProbe"`
 	HasUVLock        bool                              `json:"hasUvLock"`
 	WebUIProxyPort   int                               `json:"webuiProxyPort"`

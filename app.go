@@ -384,6 +384,7 @@ func (a *App) GetInitialBundle() InitialBundle {
 		BasaltDir:        a.basaltDir,
 		ModelsDir:        a.modelsDir,
 		InstalledVersion: ver,
+		HasBasalt:        fileExists(a.basaltExe()),
 		HasProbe:         a.hasProbeBinary(),
 		HasUVLock:        a.hasUVLock(),
 		WebUIProxyPort:   a.GetWebUIProxyPort(),
@@ -605,18 +606,33 @@ func (a *App) ClearProbeOverrides(modelFiles []string) map[string]map[string]int
 	return res
 }
 
+// useBasaltDir switches to another Basalt install. The models folder moves along
+// unless the old one holds models.
+func (a *App) useBasaltDir(dir string) error {
+	if !fileExists(filepath.Join(dir, "bin", "basalt.exe")) {
+		return fmt.Errorf(tr("There is no bin\\basalt.exe in %s. Please choose the folder you unpacked Basalt into.", "In %s liegt keine bin\\basalt.exe. Bitte den Ordner wählen, in den du Basalt entpackt hast."), dir)
+	}
+	a.mu.Lock()
+	a.basaltDir = dir
+	if packs, _ := filepath.Glob(filepath.Join(a.modelsDir, "*.basalt")); len(packs) == 0 {
+		a.modelsDir = filepath.Join(dir, "models")
+	}
+	a.mu.Unlock()
+	a.saveState()
+	return nil
+}
+
 func (a *App) ChooseBasaltDir() (string, error) {
 	chosen, err := wailsRuntime.OpenDirectoryDialog(a.ctx, wailsRuntime.OpenDialogOptions{
 		Title:            tr("Choose the Basalt folder (the one with bin\\basalt.exe)", "Basalt-Ordner wählen (mit bin\\basalt.exe)"),
 		DefaultDirectory: a.basaltDir,
 	})
 	if err != nil || chosen == "" {
-		return a.basaltDir, err
+		return "", err
 	}
-	a.mu.Lock()
-	a.basaltDir = chosen
-	a.mu.Unlock()
-	a.saveState()
+	if err := a.useBasaltDir(chosen); err != nil {
+		return "", err
+	}
 	ver := a.RefreshVersion()
 	a.emitEvent("probe:available", a.hasProbeBinary())
 	a.emitLog(fmt.Sprintf(tr("[manager] Basalt folder changed: %s (%s)", "[manager] Basalt-Ordner geändert: %s (%s)"), chosen, ver), "accent")

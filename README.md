@@ -19,7 +19,13 @@ A Windows desktop app for the [Basalt](https://github.com/jesdga95/basalt) infer
 ## Requirements
 
 - Windows 11 with WebView2 (included in Windows 11)
-- an installed [Basalt release for Windows x64](https://github.com/jesdga95/basalt/releases) and an NVIDIA card that Basalt supports
+- an unpacked [Basalt release for Windows x64](https://github.com/jesdga95/basalt/releases)
+- what [Basalt itself needs](https://github.com/jesdga95/basalt#requirements):
+  - an NVIDIA Blackwell card (RTX 50 series) with driver R580 or newer
+  - cuBLAS for CUDA 13: the [CUDA 13 toolkit](https://developer.nvidia.com/cuda-downloads), or just the two DLLs from a [libcublas zip](https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/) in Basalt's `bin\` folder
+  - [uv](https://docs.astral.sh/uv/getting-started/installation/) for the Python packages: `winget install astral-sh.uv`
+
+The manager checks this when it opens, names what is missing and can set up the Python packages for you.
 
 Last checked with Basalt v0.10.0.
 
