@@ -51,7 +51,7 @@ func kvPoolFor(m LocalModel, requested string) (val interface{}, ok bool, note s
 		return nil, false, ""
 	}
 	if archRefusesKVFloor[m.Arch] {
-		return nil, false, fmt.Sprintf("kv-pool=%v wird für %s nicht geschrieben: dieses Modell lehnt jeden KV-Floor ab (der Pool hält bereits eine Unterhaltung über den ganzen Kontext plus Slot-State). Es gilt der Standard 'on'.", v, m.Alias)
+		return nil, false, fmt.Sprintf("kv-pool=%v is not written for %s: this model refuses any KV floor (the pool already holds one conversation over the full context plus slot state). The default 'on' applies.", v, m.Alias)
 	}
 	return v, true, ""
 }
@@ -60,10 +60,10 @@ func kvPoolFor(m LocalModel, requested string) (val interface{}, ok bool, note s
 func gpuModeFor(m LocalModel, requested string) (mode string, note string) {
 	mode = strings.ToLower(strings.TrimSpace(requested))
 	if mode == "split" && archRefusesGPUSplit[m.Arch] {
-		return "peer", fmt.Sprintf("gpu-mode=split wird für %s als peer geschrieben: dieses Modell lehnt einen Layer-Split ab.", m.Alias)
+		return "peer", fmt.Sprintf("gpu-mode=split is written as peer for %s: this model refuses a layer split.", m.Alias)
 	}
 	if mode == "peer" && archRefusesGPUPeer[m.Arch] {
-		return "split", fmt.Sprintf("gpu-mode=peer wird für %s als split geschrieben: ein dichtes Modell hat keine Experten zum Auslagern.", m.Alias)
+		return "split", fmt.Sprintf("gpu-mode=peer is written as split for %s: a dense model has no experts to move out.", m.Alias)
 	}
 	return mode, ""
 }
@@ -77,7 +77,7 @@ func visionFor(m LocalModel, requested string) (vision string, note string) {
 	if archVisionDynamicOnly[m.Arch] {
 		low := strings.ToLower(vision)
 		if low != "" && low != "dynamic" {
-			return "dynamic", fmt.Sprintf("vision=%s wird für %s als dynamic geschrieben: cpu und GPU-Sidecar werden abgelehnt.", vision, m.Alias)
+			return "dynamic", fmt.Sprintf("vision=%s is written as dynamic for %s: cpu and the GPU sidecar are refused.", vision, m.Alias)
 		}
 		return "dynamic", ""
 	}
@@ -167,16 +167,16 @@ func (a *App) fitFormToHardware(exe string, form ServerConfigForm) ServerConfigF
 	a.mu.RUnlock()
 	for _, m := range selected {
 		for _, fn := range modelFitNotes(m, form) {
-			a.emitLog("[manager] Modell-Anpassung: "+fn.Detail, "warn")
+			a.emitLog("[manager] Model fit: "+fn.Detail, "warn")
 		}
 		if ec, ok := learnedExpertCacheFor(fit, m.FileName); ok {
-			a.emitLog(fmt.Sprintf("[manager] Hardware-Anpassung: %s startet mit dem auf dieser Karte gelernten expert-cache %d (höchstens so viele Experten auf der Karte).", m.Alias, ec), "info")
+			a.emitLog(fmt.Sprintf("[manager] Hardware fit: %s starts with the expert-cache %d learned on this card (at most that many experts on the card).", m.Alias, ec), "info")
 		}
 		if b, ok := learnedBudgetFor(fit, m.FileName); ok {
-			a.emitLog(fmt.Sprintf("[manager] Hardware-Anpassung: %s startet mit dem auf diesem Rechner gelernten RAM-Budget von mindestens %.1f GiB.", m.Alias, b), "info")
+			a.emitLog(fmt.Sprintf("[manager] Hardware fit: %s starts with the RAM budget learned on this PC, at least %.1f GiB.", m.Alias, b), "info")
 		}
 		if r, ok := fitRAMReserveFor(fit, m.FileName); ok {
-			a.emitLog(fmt.Sprintf("[manager] Hardware-Anpassung: %s startet mit eigener RAM-Reserve %d MiB (statt %d MiB aus dem Formular).", m.Alias, r, form.RAMReserveMiB), "info")
+			a.emitLog(fmt.Sprintf("[manager] Hardware fit: %s starts with its own RAM reserve of %d MiB (instead of %d MiB from the form).", m.Alias, r, form.RAMReserveMiB), "info")
 		}
 	}
 	if _, has := parseKVPoolValue(form.KVPool); !has || !fileExists(exe) {
@@ -190,7 +190,7 @@ func (a *App) fitFormToHardware(exe string, form ServerConfigForm) ServerConfigF
 		}
 		need := kvFloorTokens(v, effectiveContext(m, form), effectiveSlots(m, formSlotsFor(m, form)))
 		dropped := func(limit int) {
-			a.emitLog(fmt.Sprintf("[manager] Hardware-Anpassung: kv-pool=%v würde für %s %d Tokens fest reservieren, auf die Karte passen etwa %d — Start mit Standard 'on' (Pool wächst mit den Gesprächen).", v, m.Alias, need, limit), "warn")
+			a.emitLog(fmt.Sprintf("[manager] Hardware fit: kv-pool=%v would reserve a fixed amount for %s, %d tokens, but only about %d fit on the card. Starting with the default 'on' (the pool grows with the conversations).", v, m.Alias, need, limit), "warn")
 		}
 		if limit, known := fitKVLimitFor(fit, m.FileName); known && need > limit {
 			dropped(limit)
@@ -207,7 +207,7 @@ func (a *App) fitFormToHardware(exe string, form ServerConfigForm) ServerConfigF
 			}
 		}
 		if planErr != "" && isKVFloorFitError(planErr) {
-			a.emitLog(fmt.Sprintf("[manager] Modell-Anpassung: kv-pool=%s passt für %s nicht auf diese Hardware (%s) — Start mit Standard 'on'.", strings.TrimSpace(form.KVPool), m.Alias, planErr), "warn")
+			a.emitLog(fmt.Sprintf("[manager] Model fit: kv-pool=%s does not fit this hardware for %s (%s). Starting with the default 'on'.", strings.TrimSpace(form.KVPool), m.Alias, planErr), "warn")
 			form.KVPool = ""
 			break
 		}

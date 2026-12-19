@@ -322,7 +322,7 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 		}
 	}
 	if len(selected) == 0 {
-		return nil, errors.New("Bitte mindestens ein lokales .basalt Modell auswählen.")
+		return nil, errors.New("Please choose at least one local .basalt model.")
 	}
 
 	clamp := func(v, def, minVal int) int {
@@ -1149,7 +1149,7 @@ func (a *App) SaveDefaultConfig(form ServerConfigForm) (string, error) {
 
 func (a *App) StartServer(form ServerConfigForm) (ServerTelemetry, error) {
 	if a.tuning() {
-		return a.GetServerTelemetry(), errors.New("Gerade läuft ein Testlauf.")
+		return a.GetServerTelemetry(), errors.New("A test run is in progress.")
 	}
 	form = a.autoForm(form)
 	port := form.Port
@@ -1161,7 +1161,7 @@ func (a *App) StartServer(form ServerConfigForm) (ServerTelemetry, error) {
 	a.procMu.Unlock()
 	if !ours && !portFree(port) {
 		f := portBusyFailure(port)
-		a.emitLog("[manager] Start abgebrochen: "+f.Title+" "+f.Detail, "err")
+		a.emitLog("[manager] Start cancelled: "+f.Title+" "+f.Detail, "err")
 		a.emitEvent("server:failed", f)
 		return a.GetServerTelemetry(), errors.New(f.Title)
 	}
@@ -1172,13 +1172,13 @@ func (a *App) startServer(form ServerConfigForm, autoRestart bool) (ServerTeleme
 	a.procMu.Lock()
 	if a.serverCmd != nil {
 		a.procMu.Unlock()
-		return a.GetServerTelemetry(), errors.New("Basalt Server läuft bereits.")
+		return a.GetServerTelemetry(), errors.New("The Basalt server is already running.")
 	}
 	a.procMu.Unlock()
 
 	exe := a.basaltExe()
 	if _, err := os.Stat(exe); err != nil {
-		return a.GetServerTelemetry(), fmt.Errorf("bin\\basalt.exe nicht gefunden: %s", exe)
+		return a.GetServerTelemetry(), fmt.Errorf("bin\\basalt.exe not found: %s", exe)
 	}
 
 	cfgPath := filepath.Join(a.basaltDir, "configs", "gui_active.json")
@@ -1214,7 +1214,7 @@ func (a *App) startServer(form ServerConfigForm, autoRestart bool) (ServerTeleme
 	args, apiKey := a.buildServeCLIArgs(form, cfgPath, false)
 	if form.LAN && strings.TrimSpace(form.APIKey) == "" && strings.TrimSpace(form.APIKeyFile) == "" && apiKey != "" {
 		form.APIKey = apiKey
-		a.emitLog(fmt.Sprintf("[manager] LAN aktiv — automatisch generierter API-Key (gespeichert): %s", apiKey), "warn")
+		a.emitLog(fmt.Sprintf("[manager] Home network access is on. API key generated automatically (saved): %s", apiKey), "warn")
 	}
 	_ = a.SaveFormState(form)
 
@@ -1228,7 +1228,7 @@ func (a *App) startServer(form ServerConfigForm, autoRestart bool) (ServerTeleme
 	}
 
 	a.emitLog(strings.Repeat("═", 68), "accent")
-	a.emitLog(fmt.Sprintf("[manager] Starte Basalt (%s) mit %d Modell(en) auf Port %d...", a.installedVersion, len(form.SelectedModelPaths), port), "accent")
+	a.emitLog(fmt.Sprintf("[manager] Starting Basalt (%s) with %d model(s) on port %d...", a.installedVersion, len(form.SelectedModelPaths), port), "accent")
 
 	safeParts := make([]string, len(args))
 	for i, arg := range args {
@@ -1251,7 +1251,7 @@ func (a *App) startServer(form ServerConfigForm, autoRestart bool) (ServerTeleme
 	cmd.Stderr = cmd.Stdout
 
 	if err := cmd.Start(); err != nil {
-		a.emitLog(fmt.Sprintf("[manager] Start fehlgeschlagen: %v", err), "err")
+		a.emitLog(fmt.Sprintf("[manager] Start failed: %v", err), "err")
 		return a.GetServerTelemetry(), err
 	}
 
@@ -1380,7 +1380,7 @@ func (a *App) StopServer() error {
 	}
 
 	if cmd != nil {
-		a.emitLog("[manager] Fahre Basalt Server sauber herunter (Cache & Profile sichern)...", "warn")
+		a.emitLog("[manager] Shutting the Basalt server down cleanly (saving cache and profiles)...", "warn")
 
 		// 1. Ask Basalt to cleanly unload engine first (flushes parked RAM conversations to disk & saves expert profile)
 		_, _, _, _ = a.postWebControlJSON("/v1/unload", map[string]interface{}{}, 4*time.Second)
@@ -1400,10 +1400,10 @@ func (a *App) StopServer() error {
 			}
 		}
 		if !exitedCleanly {
-			a.emitLog("[manager] Prozess antwortet nicht mehr auf sanftes Signal — beende Prozessbaum.", "warn")
+			a.emitLog("[manager] The process no longer answers the stop signal. Ending the process tree.", "warn")
 			killProcessTree(cmd)
 		} else {
-			a.emitLog("[manager] Basalt Server sauber beendet.", "ok")
+			a.emitLog("[manager] Basalt server stopped cleanly.", "ok")
 		}
 
 		// Clean up any leftover Basalt listener on the same port
@@ -1416,7 +1416,7 @@ func (a *App) StopServer() error {
 		// Handle externally started or pre-existing Basalt server (e.g. after Manager restart)
 		extPIDs := findExternalBasaltServerPIDs(port)
 		if len(extPIDs) > 0 {
-			a.emitLog(fmt.Sprintf("[manager] Stoppe bereits laufenden Basalt Server auf Port %d (PID %v)...", port, extPIDs), "warn")
+			a.emitLog(fmt.Sprintf("[manager] Stopping the Basalt server already running on port %d (PID %v)...", port, extPIDs), "warn")
 			_, _, _, _ = a.postWebControlJSON("/v1/unload", map[string]interface{}{}, 4*time.Second)
 			for _, pid := range extPIDs {
 				killPIDTree(pid)
@@ -1428,7 +1428,7 @@ func (a *App) StopServer() error {
 				}
 				time.Sleep(150 * time.Millisecond)
 			}
-			a.emitLog("[manager] Externer/vorgefundener Basalt Server beendet.", "ok")
+			a.emitLog("[manager] The Basalt server that was already running has been stopped.", "ok")
 		}
 	}
 
@@ -1471,7 +1471,7 @@ func buildBenchArgs(selected LocalModel, opts BenchOptions, form ServerConfigFor
 	if opts.Community {
 		sub := strings.TrimSpace(opts.Submitter)
 		if sub == "" {
-			return nil, errors.New("Für --community muss ein Submitter-Name (z. B. dein GitHub-Name) angegeben werden.")
+			return nil, errors.New("--community needs a submitter name (e.g. your GitHub name).")
 		}
 		// basalt-bench --community refuses -t, -p, -r, --seed and any engine flags after --
 		args = append(args, "--community", "--submitter", sub)
@@ -1516,15 +1516,15 @@ func (a *App) RunBenchCustom(form ServerConfigForm, opts BenchOptions) error {
 	a.procMu.Unlock()
 
 	if serverRunning {
-		return errors.New("Bitte zuerst den laufenden Server stoppen, damit die GPU frei ist.")
+		return errors.New("Please stop the running server first so the GPU is free.")
 	}
 	if auxRunning {
-		return errors.New("Es läuft bereits ein Probe-/Benchmark-/Pip-Prozess.")
+		return errors.New("A probe, benchmark or pip process is already running.")
 	}
 
 	selected, hw := a.firstSelectedModel(form)
 	if selected == nil {
-		return errors.New("Bitte zuerst mindestens ein lokales .basalt Modell auswählen.")
+		return errors.New("Please choose at least one local .basalt model first.")
 	}
 
 	args, err := buildBenchArgs(*selected, opts, form, hw)
@@ -1546,12 +1546,12 @@ func (a *App) RunHardwareBench() error {
 	a.procMu.Unlock()
 
 	if serverRunning {
-		return errors.New("Bitte zuerst den laufenden Server stoppen, damit die GPU frei ist.")
+		return errors.New("Please stop the running server first so the GPU is free.")
 	}
 	if auxRunning {
-		return errors.New("Es läuft bereits ein Probe-/Benchmark-/Pip-Prozess.")
+		return errors.New("A probe, benchmark or pip process is already running.")
 	}
-	return a.startAuxCommand("basalt-bench.exe", []string{"--hardware"}, "Hardware-Messung (--hardware)", nil)
+	return a.startAuxCommand("basalt-bench.exe", []string{"--hardware"}, "Hardware measurement (--hardware)", nil)
 }
 
 func (a *App) StopAuxTool() error {
@@ -1560,7 +1560,7 @@ func (a *App) StopAuxTool() error {
 	a.auxCmd = nil
 	a.procMu.Unlock()
 	if cmd != nil {
-		a.emitLog("[manager] Breche Hilfsprozess ab...", "warn")
+		a.emitLog("[manager] Cancelling the helper process...", "warn")
 		killProcessTree(cmd)
 	}
 	return nil
@@ -1586,11 +1586,11 @@ func (a *App) firstSelectedModel(form ServerConfigForm) (*LocalModel, HardwareIn
 func (a *App) startAuxCommand(exeName string, args []string, label string, probeTarget *[2]string) error {
 	exe := filepath.Join(a.basaltDir, "bin", exeName)
 	if _, err := os.Stat(exe); err != nil {
-		return fmt.Errorf("%s nicht gefunden: %s", exeName, exe)
+		return fmt.Errorf("%s not found: %s", exeName, exe)
 	}
 
 	a.emitLog(strings.Repeat("═", 68), "accent")
-	a.emitLog(fmt.Sprintf("[manager] Starte %s für %s...", exeName, label), "accent")
+	a.emitLog(fmt.Sprintf("[manager] Starting %s for %s...", exeName, label), "accent")
 	a.emitLog(fmt.Sprintf("[manager] %s %s", exe, strings.Join(args, " ")), "info")
 
 	cmd := exec.Command(exe, args...)
@@ -1622,15 +1622,15 @@ func (a *App) runAuxTool(exeName string, extraBeforeSep []string, form ServerCon
 	a.procMu.Unlock()
 
 	if serverRunning {
-		return errors.New("Bitte zuerst den laufenden Server stoppen, damit die GPU frei ist.")
+		return errors.New("Please stop the running server first so the GPU is free.")
 	}
 	if auxRunning {
-		return errors.New("Es läuft bereits ein Probe-/Benchmark-/Pip-Prozess.")
+		return errors.New("A probe, benchmark or pip process is already running.")
 	}
 
 	selected, hw := a.firstSelectedModel(form)
 	if selected == nil {
-		return errors.New("Bitte zuerst mindestens ein lokales .basalt Modell auswählen.")
+		return errors.New("Please choose at least one local .basalt model first.")
 	}
 
 	kvVal := selected.BestKV(form.KV, form.Preset == "light")
@@ -1672,14 +1672,14 @@ func (a *App) RunPipRequirements() error {
 	auxRunning := a.auxCmd != nil
 	a.procMu.Unlock()
 	if auxRunning {
-		return errors.New("Es läuft bereits ein Hilfsprozess.")
+		return errors.New("A helper process is already running.")
 	}
 
 	uvLock := filepath.Join(a.basaltDir, "uv.lock")
 	if fileExists(uvLock) {
 		uvBin := findUVExe()
 		if uvBin == "" {
-			return errors.New("uv wurde nicht gefunden (benötigt für Basalt v0.8.0+ 'uv sync --locked'). Bitte installieren: winget install astral-sh.uv")
+			return errors.New("uv was not found (needed for Basalt v0.8.0+ 'uv sync --locked'). Please install it: winget install astral-sh.uv")
 		}
 		args := []string{"sync", "--locked"}
 		a.emitLog(fmt.Sprintf("[uv] %s %s", uvBin, strings.Join(args, " ")), "accent")
@@ -1704,7 +1704,7 @@ func (a *App) RunPipRequirements() error {
 
 	reqFile := filepath.Join(a.basaltDir, "requirements.txt")
 	if _, err := os.Stat(reqFile); err != nil {
-		return fmt.Errorf("Weder uv.lock noch requirements.txt gefunden in: %s", a.basaltDir)
+		return fmt.Errorf("Found neither uv.lock nor requirements.txt in: %s", a.basaltDir)
 	}
 
 	py := a.findPythonExe()
@@ -1824,12 +1824,12 @@ func (a *App) streamProcessOutput(cmd *exec.Cmd, r interface{ Read([]byte) (int,
 
 	level := "info"
 	if exitCode == 78 && isServer {
-		a.emitLog("[manager] Start von Basalt abgelehnt (Exit-Code 78 — Konfiguration/Speicher passt nicht, z. B. KV-Floor, Kontext oder Slots zu groß; Details siehe Zeilen oben).", "err")
+		a.emitLog("[manager] Basalt refused to start (exit code 78: the configuration or memory does not fit, e.g. KV floor, context or slots too large; see the lines above).", "err")
 	} else {
 		if exitCode != 0 {
 			level = "warn"
 		}
-		a.emitLog(fmt.Sprintf("[manager] Prozess beendet (Exit-Code %d).", exitCode), level)
+		a.emitLog(fmt.Sprintf("[manager] Process ended (exit code %d).", exitCode), level)
 	}
 
 	a.procMu.Lock()

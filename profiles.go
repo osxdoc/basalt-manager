@@ -84,7 +84,7 @@ func (a *App) ListConfigProfiles() []ConfigProfileSummary {
 		})
 	}
 
-	inspect("basalt_config.json (Standard)", filepath.Join(basaltDir, "basalt_config.json"), true)
+	inspect("basalt_config.json (default)", filepath.Join(basaltDir, "basalt_config.json"), true)
 
 	cfgDir := filepath.Join(basaltDir, "configs")
 	entries, err := os.ReadDir(cfgDir)
@@ -116,7 +116,7 @@ func (a *App) SaveConfigProfile(name string, form ServerConfigForm) (string, err
 	clean = safeProfileNameRe.ReplaceAllString(clean, "-")
 	clean = strings.Trim(clean, "-.")
 	if clean == "" || strings.EqualFold(clean, "gui_active") {
-		return "", errors.New("Bitte einen gültigen Profilnamen angeben (z. B. mein-coding-profil).")
+		return "", errors.New("Please enter a valid profile name (e.g. my-coding-profile).")
 	}
 
 	a.mu.RLock()
@@ -139,7 +139,7 @@ func (a *App) SaveConfigProfile(name string, form ServerConfigForm) (string, err
 		return "", err
 	}
 	_ = a.SaveFormState(form)
-	a.emitLog(fmt.Sprintf("[profiles] Profil gespeichert: %s", target), "ok")
+	a.emitLog(fmt.Sprintf("[profiles] Profile saved: %s", target), "ok")
 	return target, nil
 }
 
@@ -150,15 +150,15 @@ func (a *App) DeleteConfigProfile(path string) error {
 
 	clean := filepath.Clean(path)
 	if !strings.HasPrefix(strings.ToLower(clean), strings.ToLower(cfgDir+string(os.PathSeparator))) {
-		return errors.New("Es dürfen nur Profile innerhalb von configs/ gelöscht werden.")
+		return errors.New("Only profiles inside configs/ can be deleted.")
 	}
 	if strings.EqualFold(filepath.Base(clean), "gui_active.json") {
-		return errors.New("gui_active.json kann nicht gelöscht werden.")
+		return errors.New("gui_active.json cannot be deleted.")
 	}
 	if err := os.Remove(clean); err != nil {
 		return err
 	}
-	a.emitLog(fmt.Sprintf("[profiles] Profil gelöscht: %s", filepath.Base(clean)), "warn")
+	a.emitLog(fmt.Sprintf("[profiles] Profile deleted: %s", filepath.Base(clean)), "warn")
 	return nil
 }
 
@@ -213,7 +213,7 @@ func (a *App) LoadConfigProfile(path string) (ServerConfigForm, error) {
 	}
 	var doc map[string]interface{}
 	if err := json.Unmarshal(stripJSONLineComments(raw), &doc); err != nil {
-		return ServerConfigForm{}, fmt.Errorf("Ungültige Config-JSON: %w", err)
+		return ServerConfigForm{}, fmt.Errorf("Invalid config JSON: %w", err)
 	}
 
 	fitTrue := true

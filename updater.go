@@ -62,7 +62,7 @@ func fetchExpectedSHA256FromManifest(manifestURL, assetName string) (string, err
 			return strings.ToLower(strings.TrimSpace(a.SHA256)), nil
 		}
 	}
-	return "", fmt.Errorf("%s nicht in release.json gefunden", assetName)
+	return "", fmt.Errorf("%s not found in release.json", assetName)
 }
 
 func computeFileSHA256(path string) (string, error) {
@@ -97,7 +97,7 @@ func (a *App) CheckForUpdates() ReleaseInfo {
 	if resp.StatusCode != 200 {
 		return ReleaseInfo{
 			InstalledVersion: installed,
-			Error:            fmt.Sprintf("GitHub API Status %d", resp.StatusCode),
+			Error:            fmt.Sprintf("GitHub API status %d", resp.StatusCode),
 		}
 	}
 
@@ -151,7 +151,7 @@ func (a *App) FetchReleaseHistory() ([]ReleaseInfo, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("GitHub API Status %d", resp.StatusCode)
+		return nil, fmt.Errorf("GitHub API status %d", resp.StatusCode)
 	}
 
 	var list []struct {
@@ -188,7 +188,7 @@ func (a *App) StartBasaltUpdate() error {
 	a.updMu.Lock()
 	if a.updActive {
 		a.updMu.Unlock()
-		return errors.New("Es läuft bereits ein Update.")
+		return errors.New("An update is already running.")
 	}
 	a.mu.RLock()
 	rel := a.latestRelease
@@ -197,7 +197,7 @@ func (a *App) StartBasaltUpdate() error {
 
 	if rel == nil || rel.Asset == nil {
 		a.updMu.Unlock()
-		return errors.New("Kein passendes Windows-x64-Release geladen. Bitte zuerst 'Auf Updates prüfen' klicken.")
+		return errors.New("No matching Windows x64 release loaded. Please click 'Check for updates' first.")
 	}
 	a.updActive = true
 	a.updMu.Unlock()
@@ -240,10 +240,10 @@ func applyBasaltReleaseTree(srcRoot, basaltDir string) error {
 		dstD := filepath.Join(basaltDir, dname)
 		if dirExists(srcD) {
 			if err := os.RemoveAll(dstD); err != nil {
-				return fmt.Errorf("Ordner '%s' konnte nicht ersetzt werden (läuft noch ein Prozess?): %w", dname, err)
+				return fmt.Errorf("Folder '%s' could not be replaced (is a process still running?): %w", dname, err)
 			}
 			if err := copyDirMerge(srcD, dstD, nil); err != nil {
-				return fmt.Errorf("Kopieren von '%s' fehlgeschlagen: %w", dname, err)
+				return fmt.Errorf("Copying '%s' failed: %w", dname, err)
 			}
 		}
 	}
@@ -298,10 +298,10 @@ func (a *App) runUpdateWorker(basaltDir string, asset ReleaseAsset, manifest *Re
 		a.updMu.Unlock()
 	}()
 
-	a.emitLog(fmt.Sprintf("[updater] Starte In-Place-Update auf %s (%s)...", tag, asset.Name), "accent")
+	a.emitLog(fmt.Sprintf("[updater] Starting the in-place update to %s (%s)...", tag, asset.Name), "accent")
 	a.emitEvent("update:progress", UpdateProgress{
 		Active:     true,
-		Stage:      fmt.Sprintf("Lade %s herunter...", asset.Name),
+		Stage:      fmt.Sprintf("Downloading %s...", asset.Name),
 		Percent:    1,
 		TotalBytes: asset.Size,
 		Tag:        tag,
@@ -333,7 +333,7 @@ func (a *App) runUpdateWorker(basaltDir string, asset ReleaseAsset, manifest *Re
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		a.emitUpdateError(tag, fmt.Errorf("Download-Fehler: HTTP %d", resp.StatusCode))
+		a.emitUpdateError(tag, fmt.Errorf("Download error: HTTP %d", resp.StatusCode))
 		return
 	}
 
@@ -392,32 +392,32 @@ func (a *App) runUpdateWorker(basaltDir string, asset ReleaseAsset, manifest *Re
 	if manifest != nil && manifest.BrowserDownloadURL != "" {
 		a.emitEvent("update:progress", UpdateProgress{
 			Active:  true,
-			Stage:   "Prüfe SHA-256 gegen release.json...",
+			Stage:   "Checking SHA-256 against release.json...",
 			Percent: 83,
 			Tag:     tag,
 		})
 		expectedHash, mErr := fetchExpectedSHA256FromManifest(manifest.BrowserDownloadURL, asset.Name)
 		if mErr != nil {
-			a.emitLog(fmt.Sprintf("[updater] Hinweis: release.json konnte nicht geprüft werden (%v) — fahre fort.", mErr), "warn")
+			a.emitLog(fmt.Sprintf("[updater] Note: release.json could not be checked (%v). Continuing.", mErr), "warn")
 		} else {
 			actualHash, hErr := computeFileSHA256(zipPath)
 			if hErr != nil {
-				a.emitUpdateError(tag, fmt.Errorf("SHA-256 Berechnung fehlgeschlagen: %w", hErr))
+				a.emitUpdateError(tag, fmt.Errorf("SHA-256 calculation failed: %w", hErr))
 				return
 			}
 			if !strings.EqualFold(actualHash, expectedHash) {
-				a.emitUpdateError(tag, fmt.Errorf("SHA-256-Prüfsumme stimmt nicht mit release.json überein (erwartet %s, erhalten %s)", expectedHash[:12], actualHash[:12]))
+				a.emitUpdateError(tag, fmt.Errorf("SHA-256 checksum does not match release.json (expected %s, got %s)", expectedHash[:12], actualHash[:12]))
 				return
 			}
 			verifiedSHA = true
-			a.emitLog(fmt.Sprintf("[updater] SHA-256 gegen release.json verifiziert (%s...).", actualHash[:12]), "ok")
+			a.emitLog(fmt.Sprintf("[updater] SHA-256 verified against release.json (%s...).", actualHash[:12]), "ok")
 		}
 	}
 
 	// 2. Extract zip safely
 	a.emitEvent("update:progress", UpdateProgress{
 		Active:  true,
-		Stage:   "Entpacke Release-Archiv...",
+		Stage:   "Unpacking the release archive...",
 		Percent: 85,
 		Tag:     tag,
 	})
@@ -442,14 +442,14 @@ func (a *App) runUpdateWorker(basaltDir string, asset ReleaseAsset, manifest *Re
 		}
 	}
 	if !fileExists(filepath.Join(srcRoot, "bin", "basalt.exe")) {
-		a.emitUpdateError(tag, errors.New("Ungültiges Basalt-Archiv: bin\\basalt.exe fehlt."))
+		a.emitUpdateError(tag, errors.New("Invalid Basalt archive: bin\\basalt.exe is missing."))
 		return
 	}
 
 	// 3. Apply In-Place Update with bin backup & rollback
 	a.emitEvent("update:progress", UpdateProgress{
 		Active:  true,
-		Stage:   "Aktualisiere Basalt-Dateien (schütze Modelle, Configs & Manager)...",
+		Stage:   "Updating the Basalt files (models, configs and manager are kept)...",
 		Percent: 92,
 		Tag:     tag,
 	})
@@ -458,7 +458,7 @@ func (a *App) runUpdateWorker(basaltDir string, asset ReleaseAsset, manifest *Re
 	_ = os.RemoveAll(binBackup)
 	if dirExists(filepath.Join(basaltDir, "bin")) {
 		if err := copyDirMerge(filepath.Join(basaltDir, "bin"), binBackup, nil); err != nil {
-			a.emitUpdateError(tag, fmt.Errorf("Backup von bin\\ fehlgeschlagen: %w", err))
+			a.emitUpdateError(tag, fmt.Errorf("Backup of bin\\ failed: %w", err))
 			return
 		}
 	}
@@ -467,7 +467,7 @@ func (a *App) runUpdateWorker(basaltDir string, asset ReleaseAsset, manifest *Re
 		if dirExists(binBackup) {
 			_ = os.RemoveAll(filepath.Join(basaltDir, "bin"))
 			_ = os.Rename(binBackup, filepath.Join(basaltDir, "bin"))
-			a.emitLog("[updater] Rollback von bin\\ ausgeführt.", "warn")
+			a.emitLog("[updater] bin\\ was rolled back.", "warn")
 		}
 	}
 
@@ -485,11 +485,11 @@ func (a *App) runUpdateWorker(basaltDir string, asset ReleaseAsset, manifest *Re
 	reqChanged := (newDeps != oldDeps) || (hasUVLock && !hasVenvPy)
 
 	newVer := a.RefreshVersion()
-	a.emitLog(fmt.Sprintf("[updater] Update auf %s erfolgreich abgeschlossen (installiert: %s)!", tag, newVer), "ok")
+	a.emitLog(fmt.Sprintf("[updater] Update to %s finished (installed: %s).", tag, newVer), "ok")
 
 	a.emitEvent("update:progress", UpdateProgress{
 		Active:         false,
-		Stage:          fmt.Sprintf("Erfolgreich auf %s aktualisiert!", tag),
+		Stage:          fmt.Sprintf("Updated to %s.", tag),
 		Percent:        100,
 		Done:           true,
 		Tag:            tag,
@@ -508,10 +508,10 @@ func (a *App) runUpdateWorker(basaltDir string, asset ReleaseAsset, manifest *Re
 }
 
 func (a *App) emitUpdateError(tag string, err error) {
-	a.emitLog(fmt.Sprintf("[updater] FEHLER: %v", err), "err")
+	a.emitLog(fmt.Sprintf("[updater] ERROR: %v", err), "err")
 	a.emitEvent("update:progress", UpdateProgress{
 		Active: false,
-		Stage:  "Update fehlgeschlagen",
+		Stage:  "Update failed",
 		Tag:    tag,
 		Error:  err.Error(),
 	})
@@ -528,7 +528,7 @@ func unzipSafe(srcZip, destDir string) error {
 	for _, f := range r.File {
 		targetPath := filepath.Join(destDir, f.Name)
 		if !strings.HasPrefix(filepath.Clean(targetPath)+string(os.PathSeparator), cleanDest) && filepath.Clean(targetPath) != filepath.Clean(destDir) {
-			return fmt.Errorf("ungültiger Archiv-Pfad: %s", f.Name)
+			return fmt.Errorf("invalid archive path: %s", f.Name)
 		}
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(targetPath, 0755); err != nil {

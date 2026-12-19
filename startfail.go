@@ -42,8 +42,8 @@ func freePortFrom(port int) int {
 
 func portBusyFailure(port int) StartFailure {
 	return StartFailure{
-		Title:  fmt.Sprintf("Port %d ist schon belegt.", port),
-		Detail: "Ein anderes Programm benutzt ihn, zum Beispiel ein zweiter Basalt-Server.",
+		Title:  fmt.Sprintf("Port %d is already in use.", port),
+		Detail: "Another program is using it, for example a second Basalt server.",
 		Action: "port",
 		Port:   freePortFrom(port + 1),
 	}
@@ -65,8 +65,8 @@ func explainFailure(lines []string, exitCode, port int) StartFailure {
 	}
 	if has("out of memory", "mib available", "does not fit", "not enough vram", "mib short") {
 		return StartFailure{
-			Title:  "Das Modell passt so nicht auf deine Hardware.",
-			Detail: "Mit weniger Kontext oder weniger gleichzeitigen Gesprächen braucht es weniger Speicher.",
+			Title:  "The model does not fit your hardware like this.",
+			Detail: "With less context or fewer parallel conversations it needs less memory.",
 			Action: "smaller",
 		}
 	}
@@ -79,15 +79,15 @@ func explainFailure(lines []string, exitCode, port int) StartFailure {
 	}
 	if last == "" {
 		return StartFailure{
-			Title:  "Basalt wurde unerwartet beendet.",
-			Detail: fmt.Sprintf("Es gab keine Fehlermeldung (Exit-Code %d). Das Protokoll zeigt die letzten Schritte.", exitCode),
+			Title:  "Basalt stopped unexpectedly.",
+			Detail: fmt.Sprintf("There was no error message (exit code %d). The log shows the last steps.", exitCode),
 		}
 	}
 	msg := strings.TrimSpace(reErrorPrefix.ReplaceAllString(last, ""))
 	if r := []rune(msg); len(r) > 280 {
 		msg = string(r[:280]) + " …"
 	}
-	return StartFailure{Title: "Basalt konnte nicht weiterlaufen.", Detail: msg}
+	return StartFailure{Title: "Basalt could not continue.", Detail: msg}
 }
 
 // rememberServerLine keeps the tail of the running server's output.

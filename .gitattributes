@@ -1,5 +1,4 @@
-* text=auto
-*.go text eol=lf
+* text=auto eol=lf
 *.woff2 binary
 *.png binary
 *.ico binary

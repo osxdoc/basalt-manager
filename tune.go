@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-// Test run ("Testlauf"): starts the model a few times on a port of its own,
+// Test run: starts the model a few times on a port of its own,
 // reads a short, a long and a very long text with each variant, and keeps the
 // fastest one for this model file.
 //
@@ -171,17 +171,17 @@ func (a *App) StartTune(form ServerConfigForm) error {
 	form = a.autoForm(form)
 	selected, _ := a.selectedLocalModels(form)
 	if len(selected) == 0 {
-		return errors.New("Modell nicht gefunden.")
+		return errors.New("Model not found.")
 	}
 	if !fileExists(a.basaltExe()) {
-		return errors.New("bin\\basalt.exe nicht gefunden.")
+		return errors.New("bin\\basalt.exe not found.")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.tuneMu.Lock()
 	if a.tuneCancel != nil {
 		a.tuneMu.Unlock()
 		cancel()
-		return errors.New("Es läuft schon ein Testlauf.")
+		return errors.New("A test run is already in progress.")
 	}
 	a.tuneCancel = cancel
 	a.tuneDone = make(chan struct{})
@@ -232,7 +232,7 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 
 	// The card can hold one model: the user's server pauses for the test.
 	if a.GetServerTelemetry().Running {
-		a.emitLog("[manager] Testlauf: Der laufende Server wird dafür beendet.", "warn")
+		a.emitLog("[manager] Test run: the running server is stopped for this.", "warn")
 		_ = a.StopServer()
 	}
 
@@ -256,7 +256,7 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 		candidates = tuneCandidates(learned, onCard, total, archExpertLayout[m.Arch].Layers)
 	}
 	prog.Variants = len(candidates)
-	a.emitLog(fmt.Sprintf("[manager] Testlauf für %s: %d Einstellung(en), Kontext %d.", m.Alias, len(candidates), form.MaxContext), "accent")
+	a.emitLog(fmt.Sprintf("[manager] Test run for %s: %d setting(s), context %d.", m.Alias, len(candidates), form.MaxContext), "accent")
 
 	var variants []TuneVariant
 	depths := []int{4000, min(32000, form.MaxContext*8/10), form.MaxContext * 8 / 10}
@@ -271,7 +271,7 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 			a.emitEvent("tune:progress", prog)
 		})
 		if ctx.Err() != nil {
-			a.emitLog("[manager] Testlauf abgebrochen. Es wurde nichts geändert.", "warn")
+			a.emitLog("[manager] Test run cancelled. Nothing was changed.", "warn")
 			prog.Cancelled = true
 			finish(prog)
 			return v, false
@@ -279,11 +279,11 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 		v.Points = points
 		if err != nil {
 			v.Error = err.Error()
-			a.emitLog(fmt.Sprintf("[manager] Testlauf: %s hat nicht funktioniert: %v", tuneLabel(ec), err), "warn")
+			a.emitLog(fmt.Sprintf("[manager] Test run: %s did not work: %v", tuneLabel(ec), err), "warn")
 		} else {
 			v.Seconds = math.Round(tuneSeconds(points)*10) / 10
 			for _, p := range points {
-				a.emitLog(fmt.Sprintf("[manager] Testlauf: %s, %d Tokens: liest %.0f t/s, schreibt %.0f t/s.", tuneLabel(ec), p.PromptTokens, p.ReadTPS, p.WriteTPS), "info")
+				a.emitLog(fmt.Sprintf("[manager] Test run: %s, %d tokens: reads %.0f t/s, writes %.0f t/s.", tuneLabel(ec), p.PromptTokens, p.ReadTPS, p.WriteTPS), "info")
 			}
 		}
 		variants = append(variants, v)
@@ -297,8 +297,8 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 
 	best := pickVariant(variants)
 	if best < 0 {
-		prog.Error = "Das Modell ließ sich für den Testlauf nicht starten. " + variants[0].Error
-		a.emitLog("[manager] Testlauf ohne Ergebnis.", "err")
+		prog.Error = "The model could not be started for the test run. " + variants[0].Error
+		a.emitLog("[manager] Test run without a result.", "err")
 		finish(prog)
 		return
 	}
@@ -307,7 +307,7 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 	// running before the current setting, so a machine that warms up cannot help it.
 	if best > 0 && variants[0].Error == "" {
 		prog.Variants = len(variants) + 2
-		a.emitLog(fmt.Sprintf("[manager] Testlauf: %s war schneller, Gegenprobe läuft.", tuneLabel(variants[best].ExpertCache)), "info")
+		a.emitLog(fmt.Sprintf("[manager] Test run: %s was faster, checking it again.", tuneLabel(variants[best].ExpertCache)), "info")
 		again, ok := measure(variants[best].ExpertCache)
 		if !ok {
 			return
@@ -317,7 +317,7 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 			return
 		}
 		if !confirmsWin(current, again) {
-			a.emitLog("[manager] Testlauf: In der Gegenprobe war der Vorsprung weg.", "info")
+			a.emitLog("[manager] Test run: the advantage was gone in the second check.", "info")
 			best = 0
 		}
 	}
@@ -343,14 +343,14 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 	} else {
 		a.saveState()
 	}
-	a.emitLog(fmt.Sprintf("[manager] Testlauf fertig: für %s gilt %s.", m.Alias, tuneLabel(chosen.ExpertCache)), "ok")
+	a.emitLog(fmt.Sprintf("[manager] Test run finished: %s uses %s.", m.Alias, tuneLabel(chosen.ExpertCache)), "ok")
 	prog.Done = true
 	finish(prog)
 }
 
 func tuneLabel(expertCache int) string {
 	if expertCache == 0 {
-		return "Standard-Aufteilung"
+		return "the default split"
 	}
 	return fmt.Sprintf("expert-cache %d", expertCache)
 }
@@ -451,7 +451,7 @@ func (a *App) tuneVariant(ctx context.Context, exe string, form ServerConfigForm
 				f := explainFailure(tail, 1, form.Port)
 				return errors.New(f.Title + " " + f.Detail)
 			case <-timer.C:
-				return errors.New("Zeitüberschreitung beim Warten auf Basalt.")
+				return errors.New("Timed out waiting for Basalt.")
 			}
 		}
 	}
@@ -537,7 +537,7 @@ func tuneAsk(ctx context.Context, url, alias, text string) error {
 		if len(msg) > 200 {
 			msg = msg[:200]
 		}
-		return fmt.Errorf("Basalt antwortet mit %d: %s", resp.StatusCode, msg)
+		return fmt.Errorf("Basalt answered with %d: %s", resp.StatusCode, msg)
 	}
 	return nil
 }

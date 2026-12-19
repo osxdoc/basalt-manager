@@ -1,63 +1,85 @@
 # Basalt Manager
 
-Windows-Oberfläche für die Inferenz-Engine [Basalt](https://github.com/jesdga95/basalt): Modell wählen, starten, fertig.
+A Windows desktop app for the [Basalt](https://github.com/jesdga95/basalt) inference engine: pick a model, start it, done.
 
-*A Windows desktop app that configures, starts, monitors and updates the Basalt inference engine. The interface is in German.*
+![The model page of Basalt Manager](docs/screenshot.png)
 
-![Modellseite des Basalt Managers](docs/screenshot.png)
+> This is a community project and not an official part of Basalt.
 
-> Dies ist ein Community-Projekt und kein offizieller Teil von Basalt.
+## What it does
 
-## Was er kann
+- **Chooses the settings for you:** You set context, parallel conversations and pictures. The manager works out the rest from the model, graphics card and system memory.
+- **Test run:** Measures several settings with short to very long texts and keeps the fastest.
+- **Checks before the start:** Values that a model refuses or that do not fit on the card are adjusted and explained in the log.
+- **Downloads models:** The catalog shows which models fit your hardware and downloads them from Hugging Face.
+- **Updates Basalt:** New versions are downloaded, checked by SHA-256 and installed. Your models and settings are kept.
+- **Chat and live view:** Both open straight from the manager.
 
-- **Einstellungen automatisch wählen:** Du legst Kontext, gleichzeitige Gespräche und Bilder fest. Den Rest leitet der Manager aus Modell, Grafikkarte und Arbeitsspeicher ab.
-- **Testlauf:** Er misst mehrere Einstellungen mit kurzen bis sehr langen Texten und behält die schnellste.
-- **Vor dem Start prüfen:** Werte, die ein Modell ablehnt oder die nicht auf die Karte passen, werden angepasst und im Protokoll erklärt.
-- **Modelle laden:** Der Katalog zeigt, welche Modelle zu deiner Hardware passen, und lädt sie von Hugging Face.
-- **Basalt aktualisieren:** Neue Versionen werden geladen, per SHA-256 geprüft und eingebaut. Modelle und Einstellungen bleiben erhalten.
-- **Chat und Live-Ansicht:** Beides öffnet sich direkt aus dem Manager.
+## Requirements
 
-## Voraussetzungen
+- Windows 11 with WebView2 (included in Windows 11)
+- an installed [Basalt release for Windows x64](https://github.com/jesdga95/basalt/releases) and an NVIDIA card that Basalt supports
 
-- Windows 11 mit WebView2 (ist bei Windows 11 dabei)
-- eine installierte [Basalt-Version für Windows x64](https://github.com/jesdga95/basalt/releases) und eine NVIDIA-Karte, die Basalt unterstützt
+Last checked with Basalt v0.10.0.
 
-Zuletzt geprüft mit Basalt v0.10.0.
+## Install
 
-## Benutzen
+1. Download `Basalt-Manager.exe` from the [latest release](https://github.com/osxdoc/basalt-manager/releases/latest).
+2. Put it in your Basalt folder, next to `bin\`, `serve\` and `docs\`.
+3. Start it, add a model and click **Start**.
 
-1. `Basalt-Manager.exe` bauen (siehe unten).
-2. Die Datei in den Basalt-Ordner legen, also neben `bin\`, `serve\` und `docs\`.
-3. Starten, ein Modell hinzufügen und auf „Starten“ klicken.
-
-## Selbst bauen
-
-Nötig sind Go ab 1.26, Node.js und die Wails-CLI:
+The file is not signed, so Windows SmartScreen may warn you the first time. To check the download, compare its hash with the one in `SHA256SUMS.txt` on the release page:
 
 ```powershell
-go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+Get-FileHash .\Basalt-Manager.exe
 ```
 
-```powershell
-wails build -trimpath
-```
+## Build it yourself
 
-Das Ergebnis liegt in `build\bin\Basalt-Manager.exe`. `-trimpath` hält die Pfade deines PCs aus der Datei heraus.
+You need [Git](https://git-scm.com/), [Go](https://go.dev/dl/) 1.26 or newer and [Node.js](https://nodejs.org/).
 
-Für die Entwicklung liegt das Repo am besten als Unterordner im Basalt-Ordner. Dann findet `wails dev` die Engine von selbst. Die Tests brauchen weder Basalt noch eine Grafikkarte:
+1. Install the Wails command line tool:
+
+   ```powershell
+   go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+   ```
+
+   If `wails` is not found afterwards, add `%USERPROFILE%\go\bin` to your `PATH` and open a new terminal.
+
+2. Get the source code:
+
+   ```powershell
+   git clone https://github.com/osxdoc/basalt-manager.git
+   ```
+
+   ```powershell
+   cd basalt-manager
+   ```
+
+3. Build:
+
+   ```powershell
+   wails build -trimpath
+   ```
+
+The result is `build\bin\Basalt-Manager.exe`. Copy it to your Basalt folder. `-trimpath` keeps the paths of your PC out of the file.
+
+### Development
+
+Clone the repository into your Basalt folder, so that `wails dev` finds the engine by itself. The tests need neither Basalt nor a graphics card. Run them with:
 
 ```powershell
 go test ./...
 ```
 
-Wie der Code aufgebaut ist, steht in [CLAUDE.md](CLAUDE.md).
+[CLAUDE.md](CLAUDE.md) describes how the code is organised.
 
-## Daten und Sicherheit
+## Data and security
 
-- Einstellungen liegen in `manager_state.json` neben der Exe. Darin steht auch der **API-Schlüssel im Klartext**. Gib diese Datei nicht weiter.
-- Mit „Heimnetz“ ist der Server für andere Geräte in deinem Netz erreichbar. Nutze das nur mit API-Schlüssel.
-- Der Manager verbindet sich mit GitHub (Updates) und Hugging Face (Modelle).
+- Settings are kept in `manager_state.json` next to the exe. This file also holds the **API key in plain text**. Do not share it.
+- With **Home network**, other devices in your network can reach the server. Use this only with an API key.
+- The manager connects to GitHub (updates) and Hugging Face (models).
 
-## Lizenz
+## License
 
-[MIT](LICENSE). Schriften und Symbol stammen aus anderen Projekten, siehe [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). Fonts and the icon come from other projects, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -311,12 +311,12 @@ func (a *App) beforeClose(ctx context.Context) bool {
 		res, err := wailsRuntime.MessageDialog(ctx, wailsRuntime.MessageDialogOptions{
 			Type:          wailsRuntime.QuestionDialog,
 			Title:         AppTitle,
-			Message:       "Der Basalt-Server läuft noch.\nServer beenden und Manager schließen?",
-			Buttons:       []string{"Ja", "Nein"},
-			DefaultButton: "Ja",
-			CancelButton:  "Nein",
+			Message:       "The Basalt server is still running.\nStop the server and close the manager?",
+			Buttons:       []string{"Yes", "No"},
+			DefaultButton: "Yes",
+			CancelButton:  "No",
 		})
-		if err == nil && (res == "No" || res == "Nein" || res == "Cancel") {
+		if err == nil && (res == "No" || res == "Cancel") {
 			return true // prevent close
 		}
 		_ = a.StopServer()
@@ -430,7 +430,7 @@ func (a *App) SetMonitorPort(port int) {
 }
 
 func (a *App) RefreshVersion() string {
-	ver := "nicht gefunden"
+	ver := "not found"
 	exe := a.basaltExe()
 	if fileExists(exe) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -444,7 +444,7 @@ func (a *App) RefreshVersion() string {
 				ver = strings.TrimSpace(lines[0])
 			}
 		} else {
-			ver = fmt.Sprintf("Fehler (%v)", err)
+			ver = fmt.Sprintf("Error (%v)", err)
 		}
 	}
 	a.mu.Lock()
@@ -567,7 +567,7 @@ func (a *App) SaveProbeOverrides(modelFile string, values map[string]interface{}
 	a.state.ProbeOverrides[modelFile] = values
 	a.mu.Unlock()
 	a.saveState()
-	a.emitLog(fmt.Sprintf("[probe] Werte für %s übernommen & gespeichert!", modelFile), "ok")
+	a.emitLog(fmt.Sprintf("[probe] Values for %s applied and saved.", modelFile), "ok")
 	return a.state.ProbeOverrides
 }
 
@@ -598,14 +598,14 @@ func (a *App) ClearProbeOverrides(modelFiles []string) map[string]map[string]int
 
 	if removed {
 		a.saveState()
-		a.emitLog("[probe] Gespeicherte Probe-Werte für ausgewählte Modelle gelöscht.", "warn")
+		a.emitLog("[probe] Saved probe values for the selected models deleted.", "warn")
 	}
 	return res
 }
 
 func (a *App) ChooseBasaltDir() (string, error) {
 	chosen, err := wailsRuntime.OpenDirectoryDialog(a.ctx, wailsRuntime.OpenDialogOptions{
-		Title:            "Basalt-Ordner wählen (mit bin\\basalt.exe)",
+		Title:            "Choose the Basalt folder (the one with bin\\basalt.exe)",
 		DefaultDirectory: a.basaltDir,
 	})
 	if err != nil || chosen == "" {
@@ -617,13 +617,13 @@ func (a *App) ChooseBasaltDir() (string, error) {
 	a.saveState()
 	ver := a.RefreshVersion()
 	a.emitEvent("probe:available", a.hasProbeBinary())
-	a.emitLog(fmt.Sprintf("[manager] Basalt-Ordner geändert: %s (%s)", chosen, ver), "accent")
+	a.emitLog(fmt.Sprintf("[manager] Basalt folder changed: %s (%s)", chosen, ver), "accent")
 	return chosen, nil
 }
 
 func (a *App) ChooseModelsDir() (string, error) {
 	chosen, err := wailsRuntime.OpenDirectoryDialog(a.ctx, wailsRuntime.OpenDialogOptions{
-		Title:            "Ordner für .basalt Modelle wählen",
+		Title:            "Choose the folder for .basalt models",
 		DefaultDirectory: a.modelsDir,
 	})
 	if err != nil || chosen == "" {
@@ -633,7 +633,7 @@ func (a *App) ChooseModelsDir() (string, error) {
 	a.modelsDir = chosen
 	a.mu.Unlock()
 	a.saveState()
-	a.emitLog(fmt.Sprintf("[manager] Models-Ordner geändert: %s", chosen), "accent")
+	a.emitLog(fmt.Sprintf("[manager] Models folder changed: %s", chosen), "accent")
 	return chosen, nil
 }
 
@@ -675,7 +675,7 @@ func (a *App) OpenModelDoc(guide string) error {
 	docPath := filepath.Join(a.basaltDir, "docs", "models", guide)
 	a.mu.RUnlock()
 	if !fileExists(docPath) {
-		return fmt.Errorf("Dokumentation nicht gefunden: %s", docPath)
+		return fmt.Errorf("Documentation not found: %s", docPath)
 	}
 	cmd := exec.Command("cmd", "/C", "start", "", docPath)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}

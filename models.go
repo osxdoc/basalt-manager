@@ -9,7 +9,7 @@ import (
 
 const (
 	AppTitle          = "Basalt Manager"
-	AppVersion        = "2.5.0"
+	AppVersion        = "2.6.0"
 	GitHubRepo        = "jesdga95/basalt"
 	GitHubLatestAPI   = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
 	GitHubReleasesAPI = "https://api.github.com/repos/" + GitHubRepo + "/releases?per_page=6"
@@ -98,7 +98,7 @@ var communityCatalogEntries = []CatalogEntryRaw{
 	},
 	{
 		ID:           "DeepSeek-V4.1-Flash-1214",
-		Name:         "DeepSeek V4.1 Flash 1214 (Offiziell v0.8.0)",
+		Name:         "DeepSeek V4.1 Flash 1214 (official v0.8.0)",
 		Type:         "moe",
 		MaxContext:   1048576,
 		Input:        []string{"text", "image"},
@@ -124,97 +124,97 @@ var catalogHints = map[string]CatalogHint{
 	"Qwen4-35B-A3B": {
 		SizeGB: 34.4, MinVRAMGB: 12, RecRAMGB: 48,
 		DefaultFile: "Qwen4-35B-A3B-NVFP4.basalt",
-		Note:        "Top Allrounder & Coding (DFlash 2 / MTP / DMTP, 1M ctx, Vision/Video, PLE im RAM). NVFP4 (34.4 GB) ideal für 16 GB VRAM + 48-64 GB RAM; 8-Bit MXFP8 für 32-96 GB VRAM (auch Peer). Tipp für 16 GB VRAM: siehe auch Qwen4 STQ-Trellis (alle Experten im VRAM!).",
+		Note:        "Top all-rounder and coding (DFlash 2 / MTP / DMTP, 1M ctx, vision/video, PLE in RAM). NVFP4 (34.4 GB) is ideal for 16 GB VRAM + 48-64 GB RAM; 8-bit MXFP8 for 32-96 GB VRAM (peer too). Tip for 16 GB VRAM: see also Qwen4 STQ-Trellis (all experts in VRAM).",
 	},
 	"Qwen4-35B-A3B-STQ": {
 		SizeGB: 26.6, MinVRAMGB: 8, RecRAMGB: 24,
 		DefaultFile: "Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt",
-		Note:        "Offiziell dokumentierte STQ-Trellis (v8) Community-Packs von florian862-art (1.5–4.0 bpw pro Experte, Q8 Trunk, DFlash 2 + MTP + Vision/Video). 3.000bpw-16GB (11.39 GiB Experts) passt fast komplett in 16 GB VRAM (256K ctx mit --kv nvfp4)! Varianten für 16 GB, 12 GB und 8 GB VRAM (Single-GPU).",
+		Note:        "Officially documented STQ-Trellis (v8) community packs by florian862-art (1.5–4.0 bpw per expert, Q8 trunk, DFlash 2 + MTP + vision/video). 3.000bpw-16GB (11.39 GiB experts) fits almost completely in 16 GB VRAM (256K ctx with --kv nvfp4). Variants for 16 GB, 12 GB and 8 GB VRAM (single GPU).",
 	},
 	"Qwen4-35B-A3B-Unbound": {
 		SizeGB: 34.4, MinVRAMGB: 16, RecRAMGB: 48,
 		DefaultFile: "Qwen4-35B-A3B-Unbound-NVFP4.basalt",
-		Note:        "Unzensiert #1 (nokeepai v1.3): Low-Drift-Tuning ohne Refusals (~0,2%), 0% chinesisches Language-Leakage, starkes Writing/RP & Coding. Voller Qwen4-Stack (NVFP4, dense_i8, BF16-Vision/Video, 1207 MTP + DFlash 2, 1M ctx). Standard: IQ4_NL PLE (34.4 GB, ideal für 16 GB VRAM + 48-64 GB RAM); über 'Dateien von HF abrufen' auch PLE-Q8_0 (44.6 GB).",
+		Note:        "Uncensored #1 (nokeepai v1.3): low-drift tuning without refusals (~0.2%), 0% Chinese language leakage, strong at writing/RP and coding. Full Qwen4 stack (NVFP4, dense_i8, BF16 vision/video, 1207 MTP + DFlash 2, 1M ctx). Default: IQ4_NL PLE (34.4 GB, ideal for 16 GB VRAM + 48-64 GB RAM); PLE-Q8_0 (44.6 GB) is on Hugging Face too.",
 	},
 	"Qwen4-35B-A3B-Abliterated": {
 		SizeGB: 34.4, MinVRAMGB: 16, RecRAMGB: 48,
 		DefaultFile: "Qwen4-35B-A3B-abliterated-NVFP4.basalt",
-		Note:        "Unzensiert #2 (SC117 Tensor-Transplant): Reine L8-L33-Abliteration direkt auf dem offiziellen jesdga-Pack ohne Stil-Finetuning (Vision/Video, MTP + DFlash 2, 1M ctx byte-identisch erhalten). Standard: NVFP4 (34.4 GB, ideal für 16 GB VRAM + 48-64 GB RAM); über 'Dateien von HF abrufen' auch MXFP8 (61.9 GB für 32-96 GB VRAM).",
+		Note:        "Uncensored #2 (SC117 tensor transplant): pure L8-L33 abliteration directly on the official jesdga pack without style fine-tuning (vision/video, MTP + DFlash 2, 1M ctx kept byte-identical). Default: NVFP4 (34.4 GB, ideal for 16 GB VRAM + 48-64 GB RAM); MXFP8 (61.9 GB for 32-96 GB VRAM) is on Hugging Face too.",
 	},
 	"DeepSeek-V4.1-Flash-1214": {
 		SizeGB: 260.0, MinVRAMGB: 16, RecRAMGB: 128,
 		DefaultFile: "DeepSeek-V4.1-Flash-1214-UD-IQ1_M.basalt",
-		Note:        "Offizieller 1214-Release (Basalt v0.8.0): UD-IQ1_M (260 GB Disk, ~121 GiB aktiv inkl. DSpark-Drafter & Vision — Engram bleibt per --ple-io direct auf NVMe!). Läuft auch auf 16 GB VRAM + 64 GB RAM mit NVMe-Spill (Preset 'Big-MoE': 1 Slot, --kv fp8, Conv-Cache RAM = 0, optional --route-prior 0.1). Über 'Dateien von HF abrufen' auch natives MXFP4/MXFP8-Pack (511 GB, 2 Teile v3).",
+		Note:        "Official 1214 release (Basalt v0.8.0): UD-IQ1_M (260 GB on disk, ~121 GiB active incl. DSpark drafter and vision; Engram stays on NVMe with --ple-io direct). Also runs on 16 GB VRAM + 64 GB RAM with NVMe spill (1 slot, --kv fp8, conversation cache RAM = 0, optional --route-prior 0.1). A native MXFP4/MXFP8 pack (511 GB, 2 parts v3) is on Hugging Face too.",
 	},
 	"DeepSeek-V4.1-Flash-1017-STQ": {
 		SizeGB: 272.8, MinVRAMGB: 16, RecRAMGB: 128,
 		DefaultFile: "DeepSeek-V4.1-Flash-1017-STQ-1.75bpw-Q8Trunk.basalt",
-		Note:        "Offiziell dokumentiertes STQ-Trellis v8 Pack (florian862-art): 1.75 bpw (~121 GiB aktiv, Q8-Trunk, DSpark + Vision, deutlich bessere Qualität KLD 0.2153 vs. 0.2779 bei UD-IQ1_M). Läuft auf 64 GB RAM mit NVMe-Spill, ab 128 GB RAM komplett ohne Spill.",
+		Note:        "Officially documented STQ-Trellis v8 pack (florian862-art): 1.75 bpw (~121 GiB active, Q8 trunk, DSpark + vision, clearly better quality, KLD 0.2153 vs. 0.2779 for UD-IQ1_M). Runs on 64 GB RAM with NVMe spill, from 128 GB RAM without any spill.",
 	},
 	"Qwen3.8-Flash-Next": {
 		SizeGB: 87.6, MinVRAMGB: 16, RecRAMGB: 64,
 		DefaultFile: "Qwen3.8-FN-UD-IQ3_XXS.basalt",
-		Note:        "125B+51B MoE (6B aktiv, MTP, Vision/Video). N-Gram bleibt auf SSD — auf 64 GB RAM laufen UD-IQ3_XXS (~45 GiB Experts, 0 Spill), UD-IQ4_XS (~1-5 GiB Spill) oder EXL3 3.18 bpw sehr flott (~75-170 tok/s). NVFP4-DQ6_K ab 96-128 GB RAM.",
+		Note:        "125B+51B MoE (6B active, MTP, vision/video). The n-gram table stays on the SSD. On 64 GB RAM, UD-IQ3_XXS (~45 GiB experts, 0 spill), UD-IQ4_XS (~1-5 GiB spill) or EXL3 3.18 bpw run very fast (~75-170 tok/s). NVFP4-DQ6_K from 96-128 GB RAM.",
 	},
 	"Gemma-4-26B-A4B": {
 		SizeGB: 18.4, MinVRAMGB: 16, RecRAMGB: 32,
 		DefaultFile: "Gemma-4-26B-A4B-it-NVFP4-F8.basalt",
-		Note:        "Sehr schnelles MoE mit Vision & starker Logik (83-108/128 Experts direkt in 16 GB VRAM mit --kv fp8, >140-220 tok/s).",
+		Note:        "Very fast MoE with vision and strong reasoning (83-108/128 experts directly in 16 GB VRAM with --kv fp8, >140-220 tok/s).",
 	},
 	"Inkling-2-Mini": {
 		SizeGB: 19.6, MinVRAMGB: 16, RecRAMGB: 32,
 		DefaultFile: "Inkling-2-Mini-NVFP4-MX8.basalt",
-		Note:        "Starkes 26B/3.4B Coding- & Tool-MoE (DSpark, 1M ctx, Vision). Passt fast komplett in 16 GB VRAM, Rest elastisch im RAM.",
+		Note:        "Strong 26B/3.4B coding and tool MoE (DSpark, 1M ctx, vision). Fits almost completely in 16 GB VRAM, the rest sits in RAM.",
 	},
 	"Gemma-4-12B": {
 		SizeGB: 14.4, MinVRAMGB: 16, RecRAMGB: 16,
 		DefaultFile: "Gemma-4-12B-it-F8.basalt",
-		Note:        "Dense, passt zu 100% in 16 GB VRAM (bis ~192K ctx mit --kv fp8, kein RAM-Offload, Text-only).",
+		Note:        "Dense, fits 100% in 16 GB VRAM (up to ~192K ctx with --kv fp8, no RAM offload, text only).",
 	},
 	"Qwen3.8-27B": {
 		SizeGB: 18.4, MinVRAMGB: 24, RecRAMGB: 24,
 		DefaultFile: "Qwen3.8-27B-QUASAR-NVFP4.basalt",
-		Note:        "Dense ohne RAM-Offload: 16.0 GiB VRAM mit DFlash-2 (14.0 GiB ohne) + KV-Cache. Auf 16 GB Desktop-GPU nicht sinnvoll lauffähig -> braucht >= 24 GB VRAM.",
+		Note:        "Dense without RAM offload: 16.0 GiB VRAM with DFlash-2 (14.0 GiB without) + KV cache. Not usable on a 16 GB desktop GPU -> needs >= 24 GB VRAM.",
 	},
 	"Qwen3.6-35B-A3B": {
 		SizeGB: 21.1, MinVRAMGB: 24, RecRAMGB: 32,
 		DefaultFile: "Qwen3.6-35B-A3B-NVFP4.basalt",
-		Note:        "GPU-only (kein RAM-Expert-Tier in Basalt) -> braucht >= 24 GB VRAM. Auf 16 GB lieber Qwen4-35B-A3B nutzen.",
+		Note:        "GPU only (no RAM expert tier in Basalt) -> needs >= 24 GB VRAM. On 16 GB, use Qwen4-35B-A3B instead.",
 	},
 	"Gemma-4-31B": {
 		SizeGB: 26.1, MinVRAMGB: 32, RecRAMGB: 32,
 		DefaultFile: "Gemma-4-31B-it-NVFP4-F8.basalt",
-		Note:        "Dense, GPU-only (20.6 GiB Gewichte + KV) -> braucht >= 32 GB VRAM.",
+		Note:        "Dense, GPU only (20.6 GiB weights + KV) -> needs >= 32 GB VRAM.",
 	},
 	"Hy4-flash": {
 		SizeGB: 158.7, MinVRAMGB: 16, RecRAMGB: 96,
 		DefaultFile: "Hy4-flash-NVFP4.basalt",
-		Note:        "NVFP4: 78 GiB Experts + 59 GiB Engram (128 GB RAM). Auf 64 GB RAM nur Community-Hybrid Q4_K/Q3_K (~71 GiB) mit ~20-25 GiB SSD-Spill (spürbar langsamer als Flash-Next).",
+		Note:        "NVFP4: 78 GiB experts + 59 GiB Engram (128 GB RAM). On 64 GB RAM only the community hybrid Q4_K/Q3_K (~71 GiB) with ~20-25 GiB SSD spill (noticeably slower than Flash-Next).",
 	},
 	"GLM-5.3-Flash": {
 		SizeGB: 93.3, MinVRAMGB: 16, RecRAMGB: 96,
 		DefaultFile: "",
-		Note:        "78 GiB Experts (UD-IQ1_S, starker Qualitätsverlust KLD 0.75); kein fertiges HF-Pack (GGUF-Konvertierung). Auf 64 GB RAM nicht empfehlenswert.",
+		Note:        "78 GiB experts (UD-IQ1_S, strong quality loss, KLD 0.75); no ready-made HF pack (GGUF conversion). Not recommended on 64 GB RAM.",
 	},
 	"DeepSeek-V4.1-Flash": {
 		SizeGB: 260.0, MinVRAMGB: 16, RecRAMGB: 128,
 		DefaultFile: "DeepSeek-V4.1-Flash-1017-UD-IQ1_M.basalt",
-		Note:        "Älterer 1017-Checkpoint (für neuere Qualität siehe DeepSeek-V4.1-Flash-1214 oben): UD-IQ1_M (~121 GiB aktiv, Engram bleibt auf NVMe). Auf 64 GB RAM lauffähig mit NVMe-Spill (Preset 'Big-MoE'); 0% Spill ab 128 GB RAM.",
+		Note:        "Older 1017 checkpoint (for newer quality see DeepSeek-V4.1-Flash-1214 above): UD-IQ1_M (~121 GiB active, Engram stays on NVMe). Runs on 64 GB RAM with NVMe spill; 0% spill from 128 GB RAM.",
 	},
 	"ERNIE-5.5-Flash": {
 		SizeGB: 166.7, MinVRAMGB: 16, RecRAMGB: 192,
 		DefaultFile: "ERNIE-5.5-Flash-Preview-MXFP4.basalt",
-		Note:        "152.6 GiB geladen (empf. 192 GB RAM). Auf 64 GB RAM nicht sinnvoll lauffähig.",
+		Note:        "152.6 GiB loaded (192 GB RAM recommended). Not usable on 64 GB RAM.",
 	},
 	"Mistral-5-Nano": {
 		SizeGB: 59.2, MinVRAMGB: 16, RecRAMGB: 64,
 		DefaultFile: "Mistral-5-Nano-Preview-MXFP4.basalt",
-		Note:        "Neu in Basalt v0.9.0: 95B/7B MoE (MXFP4/MXFP8, 55.15 GiB, 1M Kontext, Vision per --vision dynamic, MTP-Drafter --spec 4, bis 64 Slots). Läuft auf 16-32 GB VRAM + 64 GB RAM sowie mit bis zu 5 Peers (--gpu-mode peer; kein Layer-Split). Seit v0.10.0 schnellere Attention und Drafter, lange Prompts laufen in Durchgängen.",
+		Note:        "New in Basalt v0.9.0: 95B/7B MoE (MXFP4/MXFP8, 55.15 GiB, 1M context, vision with --vision dynamic, MTP drafter --spec 4, up to 64 slots). Runs on 16-32 GB VRAM + 64 GB RAM and with up to 5 peers (--gpu-mode peer; no layer split). Since v0.10.0 faster attention and drafter, long prompts run in passes.",
 	},
 	"Muse-Glimmer-1.5-30B": {
 		SizeGB: 19.3, MinVRAMGB: 24, RecRAMGB: 32,
 		DefaultFile: "Muse-Glimmer-1.5-30B-NVFP4.basalt",
-		Note:        "Neu in Basalt v0.10.0: Metas dichtes 30B-Modell (NVFP4, 1M Kontext, Vision/Video per --vision dynamic, DFlash-2-Drafter --spec 16, bis 64 Slots, --kv nvfp4). 14,6 GiB Gewichte plus 1,7 GiB Drafter müssen komplett auf die Karte, kein RAM-Offload: braucht >= 24 GB VRAM oder zwei 16-GB-Karten (--gpu-mode split).",
+		Note:        "New in Basalt v0.10.0: Meta's dense 30B model (NVFP4, 1M context, vision/video with --vision dynamic, DFlash-2 drafter --spec 16, up to 64 slots, --kv nvfp4). 14.6 GiB of weights plus 1.7 GiB of drafter must fit on the card, no RAM offload: needs >= 24 GB VRAM or two 16 GB cards (--gpu-mode split).",
 		Pack:        "https://huggingface.co/jesdga/Muse-Glimmer-1.5-Basalt",
 	},
 }
@@ -564,7 +564,7 @@ type ServerConfigForm struct {
 	Reproducible            bool   `json:"reproducible,omitempty"`
 	DraftLog                string `json:"draftLog,omitempty"`
 
-	// Pro-Modell-Overrides für Multi-Model-Router (Key = Dateiname z.B. Qwen4-35B-A3B-NVFP4.basalt)
+	// Per-model overrides for the multi-model router (key = file name, e.g. Qwen4-35B-A3B-NVFP4.basalt)
 	ModelOverrides map[string]ModelOverride `json:"modelOverrides,omitempty"`
 }
 

@@ -263,7 +263,7 @@ func TestRealWorkspaceCatalogAndHardware(t *testing.T) {
 		hwInfo:    hw,
 	}
 	ver := app.RefreshVersion()
-	if ver == "" || ver == "nicht gefunden" {
+	if ver == "" || ver == "not found" {
 		t.Errorf("expected installed basalt version, got %q", ver)
 	}
 	cat := app.LoadCatalog()
@@ -1237,10 +1237,10 @@ func TestV090FeaturesMistral5AndReclaim(t *testing.T) {
 	foundSplitWarn := false
 	foundVisionWarn := false
 	for _, it := range report.Items {
-		if it.Level == "warn" && strings.Contains(it.Title, "gpu-mode angepasst") {
+		if it.Level == "warn" && strings.Contains(it.Title, "gpu-mode adjusted") {
 			foundSplitWarn = true
 		}
-		if it.Level == "warn" && strings.Contains(it.Title, "vision angepasst") {
+		if it.Level == "warn" && strings.Contains(it.Title, "vision adjusted") {
 			foundVisionWarn = true
 		}
 	}

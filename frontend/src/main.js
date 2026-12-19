@@ -59,42 +59,42 @@ const state = {
 
 // Base settings the backend normally works out. Changing one pins it.
 const BASE_FIELDS = [
-  { key: "kv", flag: "--kv", label: "KV-Cache Format", type: "select", options: ["auto", "int8", "fp8", "nvfp4", "fp16", "f32", "k8v5", "k8v4"].map((v) => [v, v]), hint: "Format des Kontextspeichers. Kleinere Formate brauchen weniger Platz auf der Karte." },
-  { key: "ple", flag: "--ple-io", label: "PLE-IO (n-gram Tabelle)", type: "select", options: [["auto", "auto"], ["ram", "ram"], ["direct", "direct (SSD)"]], hint: "Wo die n-gram Tabelle liegt." },
-  { key: "drafter", flag: "--drafter", label: "Drafter", type: "select", options: ["auto", "dflash2", "mtp", "dmtp", "off"].map((v) => [v, v]), hint: "Spekulatives Schreiben. Ändert die Antworten nicht, nur das Tempo." },
-  { key: "vramReserveMib", flag: "--vram-reserve-mib", label: "VRAM-Reserve (MiB)", type: "number", hint: "Freier Platz auf der Grafikkarte für Windows und andere Programme." },
-  { key: "ramReserveMib", flag: "--ram-reserve-mib", label: "RAM-Reserve (MiB)", type: "number", hint: "Arbeitsspeicher, der für Windows frei bleibt." },
-  { key: "cacheRamMib", flag: "--conversation-cache-mib", label: "Conv-Cache RAM (MiB)", type: "number", hint: "Arbeitsspeicher für geparkte Gespräche." },
-  { key: "cacheDiskMib", flag: "--conversation-cache-disk-mib", label: "Conv-Cache Disk (MiB)", type: "number", hint: "SSD-Platz für gespeicherte Gespräche." },
+  { key: "kv", flag: "--kv", label: "KV cache format", type: "select", options: ["auto", "int8", "fp8", "nvfp4", "fp16", "f32", "k8v5", "k8v4"].map((v) => [v, v]), hint: "Format of the context memory. Smaller formats need less room on the card." },
+  { key: "ple", flag: "--ple-io", label: "PLE-IO (n-gram table)", type: "select", options: [["auto", "auto"], ["ram", "ram"], ["direct", "direct (SSD)"]], hint: "Where the n-gram table is kept." },
+  { key: "drafter", flag: "--drafter", label: "Drafter", type: "select", options: ["auto", "dflash2", "mtp", "dmtp", "off"].map((v) => [v, v]), hint: "Speculative writing. Changes only the speed, not the answers." },
+  { key: "vramReserveMib", flag: "--vram-reserve-mib", label: "VRAM reserve (MiB)", type: "number", hint: "Free room on the graphics card for Windows and other programs." },
+  { key: "ramReserveMib", flag: "--ram-reserve-mib", label: "RAM reserve (MiB)", type: "number", hint: "System memory that stays free for Windows." },
+  { key: "cacheRamMib", flag: "--conversation-cache-mib", label: "Conversation cache RAM (MiB)", type: "number", hint: "System memory for parked conversations." },
+  { key: "cacheDiskMib", flag: "--conversation-cache-disk-mib", label: "Conversation cache disk (MiB)", type: "number", hint: "SSD space for saved conversations." },
 ].map((f) => ({ ...f, base: true }));
 
 const PLAIN_FIELDS = [
-  { key: "port", flag: "--port", label: "Port", type: "number", def: 8080, hint: "Adresse des Servers: 127.0.0.1 und dieser Port." },
-  { key: "apiKey", flag: "--api-key", label: "API-Schlüssel", type: "text", def: "", secret: true, hint: "Wird automatisch erzeugt, wenn der Server im Heimnetz erreichbar ist." },
-  { key: "extraFlags", flag: "", label: "Extra CLI-Flags", type: "text", def: "", hint: "Wird direkt an basalt.exe serve angehängt." },
-  { key: "debug", flag: "--debug", label: "Debug", type: "checkbox", def: false, hint: "Ausführlichere Meldungen im Protokoll." },
+  { key: "port", flag: "--port", label: "Port", type: "number", def: 8080, hint: "Address of the server: 127.0.0.1 and this port." },
+  { key: "apiKey", flag: "--api-key", label: "API key", type: "text", def: "", secret: true, hint: "Generated automatically when the server can be reached from the home network." },
+  { key: "extraFlags", flag: "", label: "Extra CLI flags", type: "text", def: "", hint: "Appended directly to basalt.exe serve." },
+  { key: "debug", flag: "--debug", label: "Debug", type: "checkbox", def: false, hint: "More detailed messages in the log." },
 ].map((f) => ({ ...f, plain: true }));
 
 const ALL_FIELDS = [...BASE_FIELDS, ...PLAIN_FIELDS, ...ADVANCED_SECTIONS.flatMap((s) => s.fields)];
 
 // Short notes for the catalog; models without one show the fit text.
 const NOTES = {
-  "Qwen4-35B-A3B": "Schneller Allrounder, versteht Bilder und Videos.",
-  "Qwen4-35B-A3B-STQ": "Qwen, kleiner gepackt. Passt fast ganz auf eine Karte mit 16 GB.",
-  "Qwen4-35B-A3B-Unbound": "Qwen ohne eingebaute Ablehnungen.",
-  "Qwen4-35B-A3B-Abliterated": "Qwen ohne eingebaute Ablehnungen, sonst unverändert.",
-  "Gemma-4-26B-A4B": "Schnell, versteht Bilder.",
-  "Gemma-4-12B": "Klein, nur Text.",
-  "Inkling-2-Mini": "Für Programmieren und Werkzeuge, versteht Bilder.",
-  "Qwen3.8-Flash-Next": "Groß, versteht Bilder und Videos.",
-  "Mistral-5-Nano": "Groß, versteht Bilder.",
-  "Muse-Glimmer-1.5-30B": "Schnell, versteht Bilder und Videos.",
+  "Qwen4-35B-A3B": "Fast all-rounder, understands pictures and videos.",
+  "Qwen4-35B-A3B-STQ": "Qwen in a smaller pack. Fits almost completely on a 16 GB card.",
+  "Qwen4-35B-A3B-Unbound": "Qwen without built-in refusals.",
+  "Qwen4-35B-A3B-Abliterated": "Qwen without built-in refusals, otherwise unchanged.",
+  "Gemma-4-26B-A4B": "Fast, understands pictures.",
+  "Gemma-4-12B": "Small, text only.",
+  "Inkling-2-Mini": "For coding and tools, understands pictures.",
+  "Qwen3.8-Flash-Next": "Large, understands pictures and videos.",
+  "Mistral-5-Nano": "Large, understands pictures.",
+  "Muse-Glimmer-1.5-30B": "Fast, understands pictures and videos.",
 };
 
 // ------------------------------------------------------------------ Helpers
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-const num = (n) => Math.round(n).toLocaleString("de-DE");
+const num = (n) => Math.round(n).toLocaleString("en-US");
 const gb = (n) => `${Math.round(n)} GB`;
 const modelAt = (path) => state.models.find((m) => m.path === path);
 const overrideOf = (m) => state.form.modelOverrides?.[m.fileName] || {};
@@ -112,7 +112,7 @@ function toast(msg) {
   toastTimer = setTimeout(() => { el.hidden = true; }, 4500);
 }
 
-function ask({ title, text = "", list = [], pre = "", ok = "OK", cancel = "Abbrechen" }) {
+function ask({ title, text = "", list = [], pre = "", ok = "OK", cancel = "Cancel" }) {
   const d = $("#dialog");
   d.innerHTML = `<h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ""}${list.length ? `<ul>${list.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}${pre ? `<pre>${esc(pre)}</pre>` : ""}
     <div class="actions">${cancel ? `<button class="btn" value="no">${esc(cancel)}</button>` : ""}<button class="btn primary" value="yes">${esc(ok)}</button></div>`;
@@ -127,15 +127,15 @@ function ask({ title, text = "", list = [], pre = "", ok = "OK", cancel = "Abbre
 // Resolves to the new key, "" for none, or null when cancelled.
 function askKey() {
   const d = $("#dialog");
-  d.innerHTML = `<h2>API-Schlüssel</h2><p>Programme müssen diesen Schlüssel mitschicken. ${state.form.lan ? "Lässt du das Feld leer, erzeugt der Manager beim nächsten Start einen neuen." : "Lässt du das Feld leer, geht es auf diesem PC ohne Schlüssel."}</p>
-    <label class="muted" for="key-input">Schlüssel</label><input id="key-input" class="field mono" type="text" autocomplete="off" spellcheck="false" value="${esc(currentKey())}"><p id="key-error" class="error" role="alert"></p>
-    <div class="actions"><button class="btn" value="new" style="margin-right:auto">Neuen erzeugen</button><button class="btn" value="no">Abbrechen</button><button class="btn primary" value="yes">Speichern</button></div>`;
+  d.innerHTML = `<h2>API key</h2><p>Programs have to send this key. ${state.form.lan ? "If you leave the field empty, the manager generates a new one at the next start." : "If you leave the field empty, no key is needed on this PC."}</p>
+    <label class="muted" for="key-input">Key</label><input id="key-input" class="field mono" type="text" autocomplete="off" spellcheck="false" value="${esc(currentKey())}"><p id="key-error" class="error" role="alert"></p>
+    <div class="actions"><button class="btn" value="new" style="margin-right:auto">Generate new</button><button class="btn" value="no">Cancel</button><button class="btn primary" value="yes">Save</button></div>`;
   const input = $("#key-input");
   return new Promise((resolve) => {
     let result = null;
     const save = () => {
       const v = input.value.trim();
-      if (/[^\x21-\x7e]/.test(v)) { $("#key-error").textContent = "Bitte nur Buchstaben ohne Umlaute, Ziffern und Zeichen ohne Leerzeichen verwenden."; return; }
+      if (/[^\x21-\x7e]/.test(v)) { $("#key-error").textContent = "Please use only plain letters, digits and symbols, without spaces."; return; }
       result = v;
       d.close();
     };
@@ -161,7 +161,7 @@ async function copy(what, text) {
     render();
     setTimeout(() => { if (state.copied === what) { state.copied = ""; render(); } }, 1600);
   } catch (err) {
-    toast(`Kopieren hat nicht geklappt: ${err}`);
+    toast(`Copying did not work: ${err}`);
   }
 }
 
@@ -188,33 +188,33 @@ function phaseOf(m) {
   return state.starting ? "loading" : "idle";
 }
 
-const STEPS = ["Modell wird geladen", "kurzer Text", "langer Text", "sehr langer Text"];
+const STEPS = ["loading the model", "short text", "long text", "very long text"];
 
 function statusText(m, phase, info) {
-  if (phase === "testing") return `Testlauf: ${STEPS[state.tune.phase] || STEPS[0]}. Solange ist kein Modell nutzbar.`;
-  if (phase === "stopping") return "Wird beendet …";
+  if (phase === "testing") return `Test run: ${STEPS[state.tune.phase] || STEPS[0]}. No model can be used until it is done.`;
+  if (phase === "stopping") return "Stopping …";
   if (phase === "loading") {
     const p = state.server.loadPercent;
-    return p > 0 && p < 100 ? `Wird geladen, ${Math.round(p)} %` : "Wird geladen …";
+    return p > 0 && p < 100 ? `Loading, ${Math.round(p)}%` : "Loading …";
   }
-  if (phase === "running") return "Läuft.";
-  if (state.failure) return "Konnte nicht starten.";
+  if (phase === "running") return "Running.";
+  if (state.failure) return "Could not start.";
   const other = modelAt(state.running);
-  if (other && state.server.running) return `Beim Start wird ${displayName(other)} beendet.`;
+  if (other && state.server.running) return `Starting this stops ${displayName(other)}.`;
   const pts = info?.measurement?.points || [];
   if (pts.length) {
     const first = pts[0], last = pts[pts.length - 1];
-    const read = last.promptTokens > 20000 ? ` Einen Text mit ${num(last.promptTokens)} Token liest es in ${readTime(last)}.` : "";
-    return `Schreibt auf deinem PC rund ${num(first.writeTps)} Token pro Sekunde.${read}`;
+    const read = last.promptTokens > 20000 ? ` It reads a text of ${num(last.promptTokens)} tokens in ${readTime(last)}.` : "";
+    return `Writes about ${num(first.writeTps)} tokens per second on your PC.${read}`;
   }
-  if (info?.largerThanRam) return "Größer als dein Arbeitsspeicher. Es liest viel von der SSD und antwortet deshalb langsamer.";
-  return "Wie schnell es auf deinem PC ist, zeigt ein Testlauf.";
+  if (info?.largerThanRam) return "Larger than your system memory. It reads a lot from the SSD and therefore answers more slowly.";
+  return "A test run shows how fast it is on your PC.";
 }
 
 function readTime(p) {
   const s = p.promptTokens / p.readTps;
-  if (s < 90) return `${Math.max(1, Math.round(s))} Sekunden`;
-  return `${num(s / 60)} Minuten`;
+  if (s < 90) return Math.round(s) <= 1 ? "1 second" : `${Math.round(s)} seconds`;
+  return `${num(s / 60)} minutes`;
 }
 
 // What the engine does: from its event stream, or from the slower status poll.
@@ -238,8 +238,8 @@ function legendHTML() {
   const split = splitOf();
   if (!split) return "";
   const total = split.vram + split.ram + split.ssd;
-  const share = (n) => { const p = n / total * 100; return n && p < 1 ? "unter 1 %" : `${Math.round(p)} %`; };
-  return `<div class="legend" title="Wo die Experten des Modells liegen. VRAM ist am schnellsten, die SSD am langsamsten.">${[["vram", "VRAM"], ["ram", "RAM"], ["ssd", "SSD"]].map(([k, l]) =>
+  const share = (n) => { const p = n / total * 100; return n && p < 1 ? "under 1%" : `${Math.round(p)}%`; };
+  return `<div class="legend" title="Where the model's experts are held. VRAM is fastest, the SSD is slowest.">${[["vram", "VRAM"], ["ram", "RAM"], ["ssd", "SSD"]].map(([k, l]) =>
     `<span><i style="background:rgb(${TIERS[k]})"></i>${l} <b>${share(split[k])}</b></span>`).join("")}</div>`;
 }
 
@@ -267,15 +267,15 @@ const MARK = `<svg aria-hidden="true" width="34" height="33" viewBox="9 10 46 44
 function sideHTML() {
   const models = state.models.map((m) => {
     const phase = phaseOf(m);
-    const label = { running: "läuft", loading: "lädt", testing: "Test", stopping: "stoppt" }[phase] || "";
+    const label = { running: "running", loading: "loading", testing: "test", stopping: "stopping" }[phase] || "";
     return `<button class="model" data-act="pick" data-arg="${esc(m.path)}" aria-current="${state.view === "model" && m.path === state.selected}">
       <span>${esc(displayName(m))}<small>${gb(m.sizeGb)}</small></span>${label ? `<span class="state">${label}</span>` : ""}</button>`;
   }).join("");
   return `${models}
-    <button data-act="view" data-arg="add" aria-current="${state.view === "add"}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 3v12M3 9h12"/></svg>Modell hinzufügen</button>`;
+    <button data-act="view" data-arg="add" aria-current="${state.view === "add"}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 3v12M3 9h12"/></svg>Add model</button>`;
 }
 
-const gbExact = (n) => n.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const gbExact = (n) => n.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 function meterHTML(label, used, total) {
   const pct = Math.min(100, Math.max(0, used / total * 100));
   return `<div class="meter"><div><span>${label}</span><span class="num">${gbExact(used)} / ${num(total)} GB</span></div><div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div></div>`;
@@ -286,18 +286,18 @@ function metersHTML() {
   const hw = state.hardware, s = state.server;
   if (!hw) return "";
   const gpus = (hw.gpus?.length ? hw.gpus : [hw.gpu]).filter((g) => g?.totalMib > 0);
-  let html = gpus.map((g, i) => meterHTML(gpus.length > 1 ? `Grafikspeicher ${i + 1}` : "Grafikspeicher", g.usedMib / 1024, g.totalMib / 1024)).join("");
-  if (hw.ramTotalGb > 0) html += meterHTML("Arbeitsspeicher", hw.ramUsedGb, hw.ramTotalGb);
+  let html = gpus.map((g, i) => meterHTML(gpus.length > 1 ? `GPU memory ${i + 1}` : "GPU memory", g.usedMib / 1024, g.totalMib / 1024)).join("");
+  if (hw.ramTotalGb > 0) html += meterHTML("RAM", hw.ramUsedGb, hw.ramTotalGb);
   if (s.running && (s.healthState === "ready" || s.healthState === "busy")) {
     const mode = engineMode(), prompt = state.activity?.promptTokens || s.promptTokens;
-    const now = mode === "read" ? `liest${prompt ? ` ${num(prompt)} Token` : ""}` : mode === "write" ? "schreibt" : state.lastSpeed || state.lastRead ? "wartet" : "bereit";
-    const speed = (label, v) => `<div><span>${label}</span><span class="num">${v > 0 ? `${num(v)} Token/s` : "noch offen"}</span></div>`;
-    html += `<div class="speed"><div><span>Modell</span><span class="num">${now}</span></div>${speed("Schreiben", state.lastSpeed)}${speed("Lesen", state.lastRead)}${state.activity ? `<div><span>SSD liest</span><span class="num">${num(state.activity.diskReadMb || 0)} MB/s</span></div>` : ""}</div>`;
+    const now = mode === "read" ? `reading${prompt ? ` ${num(prompt)} tokens` : ""}` : mode === "write" ? "writing" : state.lastSpeed || state.lastRead ? "waiting" : "ready";
+    const speed = (label, v) => `<div><span>${label}</span><span class="num">${v > 0 ? `${num(v)} tokens/s` : "not yet"}</span></div>`;
+    html += `<div class="speed"><div><span>Model</span><span class="num">${now}</span></div>${speed("Writing", state.lastSpeed)}${speed("Reading", state.lastRead)}${state.activity ? `<div><span>SSD reads</span><span class="num">${num(state.activity.diskReadMb || 0)} MB/s</span></div>` : ""}</div>`;
   }
   return html;
 }
 
-const footHTML = () => `<button data-act="view" data-arg="settings" aria-current="${state.view === "settings"}">Einstellungen${state.release?.isNewer ? `<span class="state">Update</span>` : ""}</button>`;
+const footHTML = () => `<button data-act="view" data-arg="settings" aria-current="${state.view === "settings"}">Settings${state.release?.isNewer ? `<span class="state">Update</span>` : ""}</button>`;
 
 function choiceHTML(key, label, options, value, disabled, note = "") {
   return `<div class="choice" role="group" aria-label="${esc(label)}"><span>${esc(label)}${note ? `<small>${esc(note)}</small>` : ""}</span><div class="seg">${options.map(([v, text]) =>
@@ -310,11 +310,11 @@ const currentKey = () => state.form.apiKey || (state.server.running && !state.di
 // Who can reach the server and with which key; on the model page and in the settings.
 function accessHTML(disabled) {
   const lan = Boolean(state.form.lan), key = currentKey();
-  const copyBtn = (act, what) => `<button class="btn" data-act="${act}">${state.copied === what ? "Kopiert" : "Kopieren"}</button>`;
-  const none = state.form.apiKeyFile ? "aus Datei" : lan ? "wird beim Start erzeugt" : "keiner";
-  return `${choiceHTML("lan", "Erreichbar für", [["0", "Nur dieser PC"], ["1", "Heimnetz"]], lan ? "1" : "0", disabled, lan ? "Bindet auf 0.0.0.0" : "Bindet auf 127.0.0.1")}
-    <div class="key"><span>API-Schlüssel${key && state.showKey ? "" : `<small>${key ? "gesetzt" : none}</small>`}</span>
-      <div class="actions">${key ? `<button class="btn" data-act="showKey" aria-pressed="${state.showKey}">${state.showKey ? "Verbergen" : "Anzeigen"}</button>${copyBtn("copyKey", "key")}` : ""}<button class="btn" data-act="changeKey" ${disabled ? "disabled" : ""}>${key ? "Ändern" : "Festlegen"}</button></div>${key && state.showKey ? `<div class="mono">${esc(key)}</div>` : ""}</div>`;
+  const copyBtn = (act, what) => `<button class="btn" data-act="${act}">${state.copied === what ? "Copied" : "Copy"}</button>`;
+  const none = state.form.apiKeyFile ? "from file" : lan ? "generated at start" : "none";
+  return `${choiceHTML("lan", "Reachable from", [["0", "This PC only"], ["1", "Home network"]], lan ? "1" : "0", disabled, lan ? "Binds to 0.0.0.0" : "Binds to 127.0.0.1")}
+    <div class="key"><span>API key${key && state.showKey ? "" : `<small>${key ? "set" : none}</small>`}</span>
+      <div class="actions">${key ? `<button class="btn" data-act="showKey" aria-pressed="${state.showKey}">${state.showKey ? "Hide" : "Show"}</button>${copyBtn("copyKey", "key")}` : ""}<button class="btn" data-act="changeKey" ${disabled ? "disabled" : ""}>${key ? "Change" : "Set"}</button></div>${key && state.showKey ? `<div class="mono">${esc(key)}</div>` : ""}</div>`;
 }
 
 function contextOptions(info) {
@@ -327,68 +327,68 @@ function contextOptions(info) {
 function autoPanelHTML(m, phase, info) {
   const testing = phase === "testing", t = state.tune;
   const ms = info.measurement;
-  let title = "Automatisch eingestellt";
-  let text = "Für deine Hardware berechnet. Ein Testlauf findet heraus, ob es noch schneller geht.";
+  let title = "Set up automatically";
+  let text = "Worked out for your hardware. A test run finds out whether it can go faster.";
   if (testing) {
-    title = t.variants > 1 ? `Testlauf, Einstellung ${t.variant} von ${t.variants}` : "Testlauf";
-    text = t.variants > 1 ? "Der Manager probiert mehrere Einstellungen aus und behält die schnellste." : "Der Manager misst, wie schnell das Modell liest und schreibt.";
+    title = t.variants > 1 ? `Test run, setting ${t.variant} of ${t.variants}` : "Test run";
+    text = t.variants > 1 ? "The manager tries several settings and keeps the fastest." : "The manager measures how fast the model reads and writes.";
   } else if (info.error) {
     text = info.error;
   } else if (state.tuneDone === m.fileName && ms) {
-    text = ms.variants.length < 2 ? "Testlauf fertig."
-      : state.tuneChanged ? "Testlauf fertig. Eine schnellere Einstellung wurde gefunden und gespeichert."
-      : "Testlauf fertig. Keine andere Einstellung war verlässlich schneller.";
+    text = ms.variants.length < 2 ? "Test run finished."
+      : state.tuneChanged ? "Test run finished. A faster setting was found and saved."
+      : "Test run finished. No other setting was reliably faster.";
   } else if (ms && info.stale) {
-    text = "Für deine Hardware berechnet. Der letzte Testlauf lief mit anderen Einstellungen.";
+    text = "Worked out for your hardware. The last test run used other settings.";
   } else if (ms) {
-    text = "Passend zu deiner Hardware und auf deinem PC gemessen.";
+    text = "Matched to your hardware and measured on your PC.";
   }
   const busy = phase === "loading" || phase === "stopping" || (state.tune?.active && !testing);
   return `<section class="panel"><h2>${esc(title)}</h2><p aria-live="polite">${esc(text)}</p>
-    <div class="actions"><button class="link strong" data-act="tune" ${busy ? "disabled" : ""}>${testing ? "Testlauf abbrechen" : ms ? "Neu testen" : "Testlauf starten"}</button>
+    <div class="actions"><button class="link strong" data-act="tune" ${busy ? "disabled" : ""}>${testing ? "Cancel test run" : ms ? "Test again" : "Start test run"}</button>
     <button class="link" data-act="details">Details</button></div></section>`;
 }
 
 function variantText(v) {
-  const name = v.expertCache ? `Testlauf mit höchstens ${num(v.expertCache)} Experten auf der Karte` : "Testlauf mit Standard-Aufteilung";
-  if (v.error) return `${name}: lief nicht`;
+  const name = v.expertCache ? `Test run with at most ${num(v.expertCache)} experts on the card` : "Test run with the default split";
+  if (v.error) return `${name}: did not run`;
   const last = v.points[v.points.length - 1];
-  return `${name}: liest ${num(last.readTps)} und schreibt ${num(last.writeTps)} Token pro Sekunde bei ${num(last.promptTokens)} Token Text`;
+  return `${name}: reads ${num(last.readTps)} and writes ${num(last.writeTps)} tokens per second with a text of ${num(last.promptTokens)} tokens`;
 }
 
 function modelHTML() {
   const m = modelAt(state.selected);
   if (!state.ready) return "";
   if (!m) {
-    return `<div class="page"><div class="head"><h1>Noch kein Modell</h1><p class="lede">Lade eines herunter oder wähle in den Einstellungen den Ordner, in dem deine Modelle liegen.</p></div>
-      <div class="actions"><button class="btn primary" data-act="view" data-arg="add">Modell hinzufügen</button><button class="btn" data-act="view" data-arg="settings">Einstellungen</button><button class="btn outline" data-act="log">Protokoll anzeigen</button></div></div>`;
+    return `<div class="page"><div class="head"><h1>No model yet</h1><p class="lede">Download one, or choose the folder with your models in the settings.</p></div>
+      <div class="actions"><button class="btn primary" data-act="view" data-arg="add">Add model</button><button class="btn" data-act="view" data-arg="settings">Settings</button><button class="btn outline" data-act="log">Show log</button></div></div>`;
   }
   const info = state.auto[m.path];
   const phase = phaseOf(m);
   const busy = phase === "loading" || phase === "testing";
-  const label = { running: "Stoppen", loading: "Abbrechen", testing: "Abbrechen", stopping: "Stoppt" }[phase] || "Starten";
+  const label = { running: "Stop", loading: "Cancel", testing: "Cancel", stopping: "Stopping" }[phase] || "Start";
   const f = phase === "idle" ? state.failure : null;
-  const fix = !f ? "" : f.action === "port" ? `<button class="btn primary" data-act="fixPort">Mit Port ${f.port} starten</button>`
-    : f.action === "smaller" ? `<button class="btn primary" data-act="fixSmaller">Mit weniger Speicher starten</button>` : "";
+  const fix = !f ? "" : f.action === "port" ? `<button class="btn primary" data-act="fixPort">Start with port ${f.port}</button>`
+    : f.action === "smaller" ? `<button class="btn primary" data-act="fixSmaller">Start with less memory</button>` : "";
 
   return `<div class="stage"><div class="col">
     <header class="head"><h1>${esc(displayName(m))}</h1><p class="lede" aria-live="polite">${esc(statusText(m, phase, info))}</p></header>
-    ${f ? `<section class="problem" role="alert"><p><strong>${esc(f.title)}</strong> ${esc(f.detail)}</p><div class="actions">${fix}<button class="btn outline" data-act="copyLog">${state.copied === "log" ? "Kopiert" : "Protokoll kopieren"}</button></div></section>` : ""}
-    ${phase === "running" ? `<section class="connect" aria-label="Verbinden">
-      <div class="row"><span>Adresse</span><span class="mono">${esc(address())}</span><button class="btn" data-act="copyAddr">${state.copied === "addr" ? "Kopiert" : "Kopieren"}</button></div>
-      ${state.lanAddress ? `<div class="row"><span>Im Heimnetz</span><span class="mono">${esc(state.lanAddress)}</span><button class="btn" data-act="copyLan">${state.copied === "lan" ? "Kopiert" : "Kopieren"}</button></div>` : ""}</section>` : ""}
-    <section class="choices" aria-label="Zugriff">${accessHTML(busy || phase === "stopping")}</section>
-    ${info && !info.maxContext ? `<p class="lede">${esc(info.error)}</p>` : info ? `<section class="choices" aria-label="Einstellungen für dieses Modell">
-      ${choiceHTML("maxContext", "Kontext", contextOptions(info), info.maxContext, busy)}
-      ${info.canMultiSlot ? choiceHTML("slots", "Gespräche gleichzeitig", [...new Set([1, 2, 4, info.slots])].sort((a, b) => a - b).map((v) => [v, v]), info.slots, busy) : ""}
-      ${info.canVision ? choiceHTML("vision", "Bilder verstehen", [["off", "Aus"], ["dynamic", "An"]], info.vision ? "dynamic" : "off", busy) : ""}
-      ${phase === "running" && state.dirty ? `<div class="restart"><span>Gilt erst nach einem Neustart.</span><button class="btn primary" data-act="restart">Neu starten</button></div>` : ""}
+    ${f ? `<section class="problem" role="alert"><p><strong>${esc(f.title)}</strong> ${esc(f.detail)}</p><div class="actions">${fix}<button class="btn outline" data-act="copyLog">${state.copied === "log" ? "Copied" : "Copy log"}</button></div></section>` : ""}
+    ${phase === "running" ? `<section class="connect" aria-label="Connect">
+      <div class="row"><span>Address</span><span class="mono">${esc(address())}</span><button class="btn" data-act="copyAddr">${state.copied === "addr" ? "Copied" : "Copy"}</button></div>
+      ${state.lanAddress ? `<div class="row"><span>Home network</span><span class="mono">${esc(state.lanAddress)}</span><button class="btn" data-act="copyLan">${state.copied === "lan" ? "Copied" : "Copy"}</button></div>` : ""}</section>` : ""}
+    <section class="choices" aria-label="Access">${accessHTML(busy || phase === "stopping")}</section>
+    ${info && !info.maxContext ? `<p class="lede">${esc(info.error)}</p>` : info ? `<section class="choices" aria-label="Settings for this model">
+      ${choiceHTML("maxContext", "Context", contextOptions(info), info.maxContext, busy)}
+      ${info.canMultiSlot ? choiceHTML("slots", "Parallel conversations", [...new Set([1, 2, 4, info.slots])].sort((a, b) => a - b).map((v) => [v, v]), info.slots, busy) : ""}
+      ${info.canVision ? choiceHTML("vision", "Understand pictures", [["off", "Off"], ["dynamic", "On"]], info.vision ? "dynamic" : "off", busy) : ""}
+      ${phase === "running" && state.dirty ? `<div class="restart"><span>Takes effect after a restart.</span><button class="btn primary" data-act="restart">Restart</button></div>` : ""}
     </section>${autoPanelHTML(m, phase, info)}` : ""}
   </div>
   <div class="aside"><div class="columns"><canvas id="field" aria-hidden="true"></canvas>
     <button class="power ${phase === "running" ? "on" : phase === "idle" ? "" : "busy"}" data-act="power" ${phase === "stopping" || (state.tune?.active && phase !== "testing") ? "disabled" : ""}>${label}</button></div>
-    ${phase === "running" ? `${legendHTML()}<div class="actions"><button class="btn primary" data-act="chat">Chat öffnen</button><button class="btn outline" data-act="view" data-arg="live">Live-Ansicht</button></div>` : ""}
-    <div class="actions links">${fieldReduced() ? "" : `<button class="link" data-act="pauseField">${fieldPaused() ? "Animation fortsetzen" : "Animation anhalten"}</button>`}<button class="link" data-act="log">Protokoll anzeigen</button></div></div></div>`;
+    ${phase === "running" ? `${legendHTML()}<div class="actions"><button class="btn primary" data-act="chat">Open chat</button><button class="btn outline" data-act="view" data-arg="live">Live view</button></div>` : ""}
+    <div class="actions links">${fieldReduced() ? "" : `<button class="link" data-act="pauseField">${fieldPaused() ? "Resume animation" : "Pause animation"}</button>`}<button class="link" data-act="log">Show log</button></div></div></div>`;
 }
 
 function addHTML() {
@@ -398,17 +398,17 @@ function addHTML() {
   const d = state.download;
   const row = (c) => {
     const active = d?.active && d.repoId === c.repoId && d.fileName === c.defaultFile;
-    const button = c.installed ? `<span class="size">Vorhanden</span>`
-      : active ? `<button class="btn load" data-act="cancelDownload">Abbrechen</button>`
-      : c.repoId && c.defaultFile ? `<button class="btn primary load" data-act="download" data-arg="${esc(c.id)}" ${d?.active ? "disabled" : ""}>Laden</button>`
-      : c.pack ? `<button class="btn load" data-act="open" data-arg="${esc(c.pack)}">Webseite</button>` : "";
-    return `<li><div class="text"><div class="name">${esc(c.name)}</div><div class="muted">${esc(String(good.includes(c) ? NOTES[c.id] || c.fitText : c.fitText).replaceAll(">= ", "mindestens "))}</div>
-      ${active ? `<div class="bar"><i style="width:${d.percent || 0}%"></i></div><div class="muted">${Math.round(d.percent || 0)} %${d.speedMbs ? `, ${num(d.speedMbs)} MB/s` : ""}${d.etaSeconds ? `, noch etwa ${num(Math.max(1, d.etaSeconds / 60))} Min.` : ""}</div>` : ""}</div>
+    const button = c.installed ? `<span class="size">Installed</span>`
+      : active ? `<button class="btn load" data-act="cancelDownload">Cancel</button>`
+      : c.repoId && c.defaultFile ? `<button class="btn primary load" data-act="download" data-arg="${esc(c.id)}" ${d?.active ? "disabled" : ""}>Download</button>`
+      : c.pack ? `<button class="btn load" data-act="open" data-arg="${esc(c.pack)}">Website</button>` : "";
+    return `<li><div class="text"><div class="name">${esc(c.name)}</div><div class="muted">${esc(String(good.includes(c) ? NOTES[c.id] || c.fitText : c.fitText).replaceAll(">= ", "at least "))}</div>
+      ${active ? `<div class="bar"><i style="width:${d.percent || 0}%"></i></div><div class="muted">${Math.round(d.percent || 0)}%${d.speedMbs ? `, ${num(d.speedMbs)} MB/s` : ""}${d.etaSeconds ? `, about ${num(Math.max(1, d.etaSeconds / 60))} min left` : ""}</div>` : ""}</div>
       <span class="size">${c.sizeGb ? gb(c.sizeGb) : ""}</span>${button}</li>`;
   };
-  return `<div class="page"><header class="head"><h1>Modell hinzufügen</h1><p class="lede">Diese Modelle laufen auf deinem PC${hw?.gpu?.name && hw.gpu.totalMib ? ` mit ${esc(hw.gpu.name.replace(/NVIDIA |GeForce /g, ""))}, ${Math.round(hw.gpu.totalMib / 1024)} GB, und ${Math.round(hw.ramTotalGb)} GB nutzbarem Arbeitsspeicher` : ""}.</p></header>
+  return `<div class="page"><header class="head"><h1>Add model</h1><p class="lede">These models run on your PC${hw?.gpu?.name && hw.gpu.totalMib ? ` with ${esc(hw.gpu.name.replace(/NVIDIA |GeForce /g, ""))}, ${Math.round(hw.gpu.totalMib / 1024)} GB, and ${Math.round(hw.ramTotalGb)} GB of usable system memory` : ""}.</p></header>
     <ul class="rows">${(state.showAll ? [...good, ...rest] : good).map(row).join("")}</ul>
-    <button class="link strong" style="align-self:flex-start" data-act="showAll">${state.showAll ? "Nur passende zeigen" : "Auch Modelle zeigen, die nicht gut passen"}</button></div>`;
+    <button class="link strong" style="align-self:flex-start" data-act="showAll">${state.showAll ? "Show only models that fit" : "Also show models that do not fit well"}</button></div>`;
 }
 
 const switchHTML = (key, label, note, on) => `<div class="row"><div class="text"><div class="name">${esc(label)}</div><div class="muted">${esc(note)}</div></div>
@@ -416,17 +416,17 @@ const switchHTML = (key, label, note, on) => `<div class="row"><div class="text"
 
 function updateRow() {
   const r = state.release, u = state.update;
-  let note = "Modelle und Einstellungen bleiben bei Updates erhalten.";
-  let button = `<button class="btn" data-act="checkUpdate" ${state.checking ? "disabled" : ""}>${state.checking ? "Wird geprüft …" : "Nach Updates suchen"}</button>`;
+  let note = "Updates keep your models and settings.";
+  let button = `<button class="btn" data-act="checkUpdate" ${state.checking ? "disabled" : ""}>${state.checking ? "Checking …" : "Check for updates"}</button>`;
   if (u?.active) {
-    note = `${u.stage} ${Math.round(u.percent || 0)} %`;
+    note = `${u.stage} ${Math.round(u.percent || 0)}%`;
     button = "";
-  } else if (u?.error) note = `Update fehlgeschlagen: ${u.error}`;
-  else if (r?.error) note = `Updates konnten nicht geprüft werden: ${r.error}`;
+  } else if (u?.error) note = `Update failed: ${u.error}`;
+  else if (r?.error) note = `Could not check for updates: ${r.error}`;
   else if (r?.isNewer && r.asset) {
-    note = `${r.tagName} ist verfügbar.`;
-    button = `<button class="link" data-act="open" data-arg="${esc(r.htmlUrl)}">Was ist neu?</button><button class="btn primary" data-act="update">Aktualisieren</button>`;
-  } else if (r && state.checked) note = "Du hast die neueste Version.";
+    note = `${r.tagName} is available.`;
+    button = `<button class="link" data-act="open" data-arg="${esc(r.htmlUrl)}">What's new?</button><button class="btn primary" data-act="update">Update</button>`;
+  } else if (r && state.checked) note = "You have the latest version.";
   return `<div class="row"><div class="text"><div class="name">${esc(/basalt/i.test(state.version) ? state.version : `Basalt ${state.version}`)}</div><div class="muted">${esc(note)}</div></div>${button}</div>`;
 }
 
@@ -436,10 +436,10 @@ function fieldIsSet(f) {
   return isAdvancedFieldModified(f, state.form[f.key]);
 }
 function fieldValue(f) {
-  if (!fieldIsSet(f)) return "automatisch";
-  if (f.secret) return "gesetzt";
+  if (!fieldIsSet(f)) return "automatic";
+  if (f.secret) return "set";
   const v = state.form[f.key];
-  return f.type === "checkbox" ? (v ? "an" : "aus") : String(v);
+  return f.type === "checkbox" ? (v ? "on" : "off") : String(v);
 }
 
 function editorHTML(f) {
@@ -447,34 +447,34 @@ function editorHTML(f) {
   const id = `edit-${f.key}`;
   let input;
   if (f.type === "select") input = `<select id="${id}" class="field">${f.options.map(([o, l]) => `<option value="${esc(o)}" ${String(v ?? "") === String(o) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
-  else if (f.type === "checkbox") input = `<select id="${id}" class="field"><option value="1" ${v ? "selected" : ""}>an</option><option value="" ${v ? "" : "selected"}>aus</option></select>`;
+  else if (f.type === "checkbox") input = `<select id="${id}" class="field"><option value="1" ${v ? "selected" : ""}>on</option><option value="" ${v ? "" : "selected"}>off</option></select>`;
   else input = `<input id="${id}" class="field" type="${f.type === "number" ? "number" : f.secret ? "password" : "text"}" value="${esc(v)}" placeholder="${esc(f.placeholder || "")}">`;
   return `<div class="editor"><label class="muted" for="${id}">${esc(f.hint || "")} ${f.flag ? `<span class="mono">${esc(f.flag)}</span>` : ""}</label>
-    <div class="actions">${input}<button class="btn primary" data-act="apply" data-arg="${f.key}">Übernehmen</button><button class="btn" data-act="edit" data-arg="">Abbrechen</button></div></div>`;
+    <div class="actions">${input}<button class="btn primary" data-act="apply" data-arg="${f.key}">Apply</button><button class="btn" data-act="edit" data-arg="">Cancel</button></div></div>`;
 }
 
 function optionsHTML() {
   const q = state.query.trim().toLowerCase();
   const list = ALL_FIELDS.filter((f) => f.key === state.editing || (q ? `${f.label} ${f.flag} ${f.key}`.toLowerCase().includes(q) : fieldIsSet(f)));
-  if (!list.length) return `<p class="muted">${q ? "Keine Option mit diesem Namen." : "Du hast nichts selbst gesetzt. Alles läuft automatisch."}</p>`;
+  if (!list.length) return `<p class="muted">${q ? "No option with this name." : "You have not set anything yourself. Everything is automatic."}</p>`;
   return `<ul class="options">${list.map((f) => `<li><div class="option"><span class="name">${esc(f.label)}</span><span class="value">${esc(fieldValue(f))}</span>
-    <button class="link" data-act="edit" data-arg="${f.key}">Ändern</button>
-    <button class="link" data-act="reset" data-arg="${f.key}" ${fieldIsSet(f) ? "" : "disabled"}>Zurücksetzen</button></div>${state.editing === f.key ? editorHTML(f) : ""}</li>`).join("")}</ul>`;
+    <button class="link" data-act="edit" data-arg="${f.key}">Change</button>
+    <button class="link" data-act="reset" data-arg="${f.key}" ${fieldIsSet(f) ? "" : "disabled"}>Reset</button></div>${state.editing === f.key ? editorHTML(f) : ""}</li>`).join("")}</ul>`;
 }
 
 // The search field is static so typing never loses its place; #options redraws.
 function settingsHTML() {
-  return `<div class="page"><h1>Einstellungen</h1><div class="rows">
-    <section class="choices access" aria-label="Zugriff">${accessHTML(false)}<p class="muted">Gilt für alle Modelle ab dem nächsten Start.</p></section>
-    ${switchHTML("idle", "Grafikspeicher bei Pausen freigeben", "Nach 10 Minuten ohne Anfrage, zum Beispiel zum Spielen.", state.form.idleUnload > 0)}
-    <div class="row"><div class="text"><div class="name">Modellordner</div><div class="muted">${esc(state.modelsDir)}</div></div><button class="link" data-act="openModels">Öffnen</button><button class="btn" data-act="modelsDir">Ändern</button></div>
-    <div class="row"><div class="text"><div class="name">Basalt-Ordner</div><div class="muted">${esc(state.basaltDir)}</div></div><button class="btn" data-act="basaltDir">Ändern</button></div>
+  return `<div class="page"><h1>Settings</h1><div class="rows">
+    <section class="choices access" aria-label="Access">${accessHTML(false)}<p class="muted">Applies to all models from the next start.</p></section>
+    ${switchHTML("idle", "Free graphics memory when idle", "After 10 minutes without a request, for example for gaming.", state.form.idleUnload > 0)}
+    <div class="row"><div class="text"><div class="name">Models folder</div><div class="muted">${esc(state.modelsDir)}</div></div><button class="link" data-act="openModels">Open</button><button class="btn" data-act="modelsDir">Change</button></div>
+    <div class="row"><div class="text"><div class="name">Basalt folder</div><div class="muted">${esc(state.basaltDir)}</div></div><button class="btn" data-act="basaltDir">Change</button></div>
     ${updateRow()}</div></div>`;
 }
 
-const EXPERT_SHELL = `<section class="expert page"><h2>Für Experten</h2><label for="opt-search" class="muted">Jede Basalt-Option per Suche ändern. Ohne Suche siehst du nur, was du selbst gesetzt hast. Änderungen gelten für alle Modelle ab dem nächsten Start.</label>
-  <input id="opt-search" class="field" type="text" placeholder="Option suchen, zum Beispiel Temperature" autocomplete="off"><div id="options"></div>
-  <button class="link strong" style="align-self:flex-start" data-act="preview">Fertige Konfiguration anzeigen</button></section>`;
+const EXPERT_SHELL = `<section class="expert page"><h2>For experts</h2><label for="opt-search" class="muted">Search for any Basalt option to change it. Without a search you only see what you set yourself. Changes apply to all models from the next start.</label>
+  <input id="opt-search" class="field" type="text" placeholder="Search options, for example temperature" autocomplete="off"><div id="options"></div>
+  <button class="link strong" style="align-self:flex-start" data-act="preview">Show finished configuration</button></section>`;
 
 // ------------------------------------------------------------------ Rendering
 const drawn = new Map();
@@ -498,7 +498,7 @@ function render() {
   draw("#meters", metersHTML());
   draw("#foot", footHTML());
   if (live) {
-    draw("#live-tabs", [["dashboard", "Auslastung"], ["monitor", "Anfragen"]].map(([v, l]) => `<button data-act="liveTab" data-arg="${v}" aria-pressed="${state.liveTab === v}">${l}</button>`).join(""));
+    draw("#live-tabs", [["dashboard", "Load"], ["monitor", "Requests"]].map(([v, l]) => `<button data-act="liveTab" data-arg="${v}" aria-pressed="${state.liveTab === v}">${l}</button>`).join(""));
     return;
   }
   draw("#view", state.view === "add" ? addHTML() : state.view === "settings" ? settingsHTML() : modelHTML());
@@ -509,7 +509,7 @@ function render() {
   const log = state.view === "model" && state.logOpen; // the log takes the page's place, so the page never grows
   $("#log").hidden = !log;
   $("#view").hidden = log;
-  draw("#log-head", `<h2>Protokoll</h2><button class="btn" data-act="copyLog">${state.copied === "log" ? "Kopiert" : "Kopieren"}</button><button class="btn primary" data-act="log">Schließen</button>`);
+  draw("#log-head", `<h2>Log</h2><button class="btn" data-act="copyLog">${state.copied === "log" ? "Copied" : "Copy"}</button><button class="btn primary" data-act="log">Close</button>`);
 }
 
 function addLog(entry) {
@@ -561,7 +561,7 @@ async function startModel(path = state.selected) {
   } catch (err) {
     state.starting = false;
     state.running = "";
-    if (!state.failure) state.failure = { title: "Start nicht möglich.", detail: String(err), action: "" };
+    if (!state.failure) state.failure = { title: "Cannot start.", detail: String(err), action: "" };
   }
   render();
   refreshAuto(path);
@@ -643,9 +643,9 @@ const actions = {
     if (phaseOf(m) === "testing") return CancelTune();
     const other = state.server.running;
     const ok = await ask({
-      title: "Testlauf starten?",
-      text: `Der Manager lädt ${displayName(m)} mehrmals, liest dabei kurze und sehr lange Texte und übernimmt eine andere Einstellung nur, wenn sie auch in einer Gegenprobe schneller ist. Das kann je nach Modell einige Minuten bis über eine halbe Stunde dauern.${other ? "\n\nDas laufende Modell wird dafür beendet." : ""}`,
-      ok: "Testlauf starten",
+      title: "Start a test run?",
+      text: `The manager loads ${displayName(m)} several times, reads short and very long texts, and only switches to another setting if it is faster in a second check too. Depending on the model this takes from a few minutes to more than half an hour.${other ? "\n\nThe running model is stopped for this." : ""}`,
+      ok: "Start test run",
     });
     if (!ok) return;
     state.failure = null;
@@ -664,7 +664,7 @@ const actions = {
   details() {
     const info = state.auto[state.selected];
     const lines = [...info.items, ...(info.measurement?.variants || []).map(variantText)];
-    ask({ title: "So ist das Modell eingestellt", list: lines, ok: "Schließen", cancel: "" });
+    ask({ title: "How this model is set up", list: lines, ok: "Close", cancel: "" });
   },
   pauseField() { pauseField(!fieldPaused()); render(); },
   log() { state.logOpen = !state.logOpen; render(); $("#log-box").scrollTop = 1e9; },
@@ -716,7 +716,7 @@ const actions = {
   },
   async update() {
     const r = state.release;
-    if (!(await ask({ title: `Auf ${r.tagName} aktualisieren?`, text: `Es werden ${num(r.asset.size / 1e6)} MB geladen. Deine Modelle und Einstellungen bleiben erhalten.${state.server.running ? "\n\nDas laufende Modell wird dafür beendet." : ""}`, ok: "Aktualisieren" }))) return;
+    if (!(await ask({ title: `Update to ${r.tagName}?`, text: `This downloads ${num(r.asset.size / 1e6)} MB. Your models and settings are kept.${state.server.running ? "\n\nThe running model is stopped for this." : ""}`, ok: "Update" }))) return;
     if (state.server.running) await stopModel();
     try { await StartBasaltUpdate(); } catch (err) { toast(String(err)); }
   },
@@ -747,7 +747,7 @@ const actions = {
     try {
       const form = formFor(state.selected);
       const p = await PreviewConfig(form);
-      await ask({ title: `Konfiguration für ${displayName(modelAt(state.selected))}`, pre: p.json, ok: "Schließen", cancel: "" });
+      await ask({ title: `Configuration for ${displayName(modelAt(state.selected))}`, pre: p.json, ok: "Close", cancel: "" });
     } catch (err) {
       toast(String(err));
     }
@@ -816,14 +816,14 @@ function subscribe() {
       state.tuneChanged = t.changed;
       state.auto = {};
     }
-    if (t.error) state.failure = { title: "Der Testlauf hat nicht geklappt.", detail: t.error, action: "" };
+    if (t.error) state.failure = { title: "The test run did not work.", detail: t.error, action: "" };
     render();
     if (!t.active) refreshAuto();
   });
   EventsOn("download:progress", (p) => {
     state.download = p;
-    if (p.done) toast("Das Modell ist geladen.");
-    else if (p.error) toast(`Download fehlgeschlagen: ${p.error}`);
+    if (p.done) toast("The model has been downloaded.");
+    else if (p.error) toast(`Download failed: ${p.error}`);
     render();
   });
   EventsOn("update:progress", async (p) => {
@@ -831,8 +831,8 @@ function subscribe() {
     render();
     if (!p.done) return;
     state.release = null;
-    toast(`Basalt ist jetzt auf ${p.tag}.`);
-    if (p.reqChanged && await ask({ title: "Zusatzpakete aktualisieren?", text: "Diese Basalt-Version braucht neue Python-Pakete für ihre Werkzeuge.", ok: "Aktualisieren", cancel: "Später" })) RunPipRequirements();
+    toast(`Basalt is now at ${p.tag}.`);
+    if (p.reqChanged && await ask({ title: "Update add-on packages?", text: "This Basalt version needs new Python packages for its tools.", ok: "Update", cancel: "Later" })) RunPipRequirements();
   });
   EventsOn("version:updated", (v) => { state.version = v; refreshAuto(); });
   EventsOn("models:updated", setModels);
@@ -872,10 +872,10 @@ async function loadBundle() {
 }
 
 async function init() {
-  $("#app").innerHTML = `<div class="shell"><nav class="side" aria-label="Modelle"><div class="brand">${MARK}Basalt</div><div id="models"></div><div id="meters"></div><div id="foot"></div></nav>
+  $("#app").innerHTML = `<div class="shell"><nav class="side" aria-label="Models"><div class="brand">${MARK}Basalt</div><div id="models"></div><div id="meters"></div><div id="foot"></div></nav>
     <main id="main" class="main"><div id="view"></div><div id="expert" hidden>${EXPERT_SHELL}</div>
       <section id="log" class="log"><div id="log-head" class="actions"></div><div id="log-box" class="log-box"></div></section></main>
-    <section id="live" class="live" hidden><header><div id="live-tabs" class="seg"></div><button class="btn" data-act="view" data-arg="model">Zurück</button></header><iframe id="live-frame" title="Live-Ansicht"></iframe></section></div>
+    <section id="live" class="live" hidden><header><div id="live-tabs" class="seg"></div><button class="btn" data-act="view" data-arg="model">Back</button></header><iframe id="live-frame" title="Live view"></iframe></section></div>
     <dialog id="dialog"></dialog><div id="toast" class="toast" role="status" hidden></div>`;
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-act]");
@@ -892,7 +892,7 @@ async function init() {
   } catch (err) {
     state.ready = true;
     render();
-    toast(`Der Manager konnte nicht geladen werden: ${err}`);
+    toast(`The manager could not be loaded: ${err}`);
   }
   const check = () => { if (!state.update?.active) CheckForUpdates().then((r) => { state.release = r; render(); }).catch(() => {}); };
   check();

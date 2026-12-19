@@ -142,7 +142,7 @@ func (a *App) GetAutoInfo(form ServerConfigForm) AutoInfo {
 	form = a.autoForm(form)
 	selected, hw := a.selectedLocalModels(form)
 	if len(selected) == 0 {
-		return AutoInfo{Error: "Modell nicht gefunden."}
+		return AutoInfo{Error: "Model not found."}
 	}
 	m := selected[0]
 	info := AutoInfo{
@@ -178,10 +178,10 @@ func mibText(mib int) string {
 	if mib%1024 == 0 {
 		return fmt.Sprintf("%d GB", mib/1024)
 	}
-	return strings.Replace(fmt.Sprintf("%.1f GB", float64(mib)/1024), ".", ",", 1)
+	return fmt.Sprintf("%.1f GB", float64(mib)/1024)
 }
 
-// describeConfig says in plain German what a rendered config does.
+// describeConfig says in plain words what a rendered config does.
 func describeConfig(m LocalModel, cfg map[string]interface{}, ms *Measurement) []string {
 	entries, _ := cfg["models"].([]map[string]interface{})
 	if len(entries) == 0 {
@@ -198,35 +198,35 @@ func describeConfig(m LocalModel, cfg map[string]interface{}, ms *Measurement) [
 	}
 	items := []string{}
 	if ec, ok := toInt(e["expert-cache"]); ok && ec > 0 {
-		s := fmt.Sprintf("Höchstens %d Experten auf der Grafikkarte, damit Platz zum Einlesen langer Texte bleibt", ec)
+		s := fmt.Sprintf("At most %d experts on the graphics card, to leave room for reading long texts", ec)
 		if ms != nil && len(ms.Variants) > 1 {
-			s += " (im Testlauf ermittelt)"
+			s += " (found in a test run)"
 		}
 		items = append(items, s)
 	}
 	if v, ok := e["kv-pool"]; ok {
-		items = append(items, fmt.Sprintf("Kontextspeicher fest auf der Grafikkarte reserviert (kv-pool %v)", v))
+		items = append(items, fmt.Sprintf("Context memory reserved on the graphics card (kv-pool %v)", v))
 	} else if archRefusesKVFloor[m.Arch] {
-		items = append(items, "Auf der Grafikkarte ist immer Platz für ein Gespräch mit vollem Kontext")
+		items = append(items, "The graphics card always has room for one conversation with the full context")
 	} else {
-		items = append(items, "Der Kontextspeicher wächst mit dem Gespräch, statt vorab alles zu belegen")
+		items = append(items, "The context memory grows with the conversation instead of taking everything up front")
 	}
 	if kv, ok := e["kv"].(string); ok && kv != "" {
-		items = append(items, "Kontextformat "+kv)
+		items = append(items, "Context format "+kv)
 	}
 	if p, ok := e["ple-io"].(string); ok {
 		if p == "direct" {
-			items = append(items, "Die Worttabelle des Modells bleibt auf der SSD")
+			items = append(items, "The model's word table stays on the SSD")
 		} else if p == "ram" {
-			items = append(items, "Die Worttabelle des Modells liegt im Arbeitsspeicher")
+			items = append(items, "The model's word table is held in system memory")
 		}
 	}
 	if b, ok := get("resident-budget-gib"); ok {
-		items = append(items, fmt.Sprintf("Bis zu %v GiB Experten im Arbeitsspeicher", b))
+		items = append(items, fmt.Sprintf("Up to %v GiB of experts in system memory", b))
 	}
 	if v, ok := get("ram-reserve-mib"); ok {
 		if r, ok := toInt(v); ok && r > 0 {
-			items = append(items, mibText(r)+" Arbeitsspeicher bleiben für Windows frei")
+			items = append(items, mibText(r)+" of system memory stay free for Windows")
 		}
 	}
 	return items
