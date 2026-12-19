@@ -50,6 +50,10 @@ export function GetInitialBundle() {
   return window['go']['main']['App']['GetInitialBundle']();
 }
 
+export function GetLanguage() {
+  return window['go']['main']['App']['GetLanguage']();
+}
+
 export function GetServerTelemetry() {
   return window['go']['main']['App']['GetServerTelemetry']();
 }
@@ -160,6 +164,10 @@ export function SaveProbeOverrides(arg1, arg2) {
 
 export function ScanLocalModels() {
   return window['go']['main']['App']['ScanLocalModels']();
+}
+
+export function SetLanguage(arg1) {
+  return window['go']['main']['App']['SetLanguage'](arg1);
 }
 
 export function SetMonitorPort(arg1) {

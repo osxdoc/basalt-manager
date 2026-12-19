@@ -94,33 +94,33 @@ func (a *App) hardwareFitFor(entry CatalogEntryRaw, hw HardwareInfo) (string, st
 	}
 
 	if !entry.ExpertsInRAM && minVRAM > vramGB {
-		return fmt.Sprintf("Too large (needs >= %.0f GB VRAM)", minVRAM), "no"
+		return fmt.Sprintf(tr("Too large (needs >= %.0f GB VRAM)", "Zu groß (braucht >= %.0f GB VRAM)"), minVRAM), "no"
 	}
 	if entry.ID == "Qwen3.8-Flash-Next" {
 		if ramGB >= 96 {
-			return "Ideal (NVFP4-DQ6_K without spill)", "ideal"
+			return tr("Ideal (NVFP4-DQ6_K without spill)", "Ideal (NVFP4-DQ6_K ohne Spill)"), "ideal"
 		}
 		if ramGB >= 64 {
-			return "Good fit (UD-IQ3_XXS / IQ4_XS)", "ideal"
+			return tr("Good fit (UD-IQ3_XXS / IQ4_XS)", "Gut geeignet (UD-IQ3_XXS / IQ4_XS)"), "ideal"
 		}
-		return "Too tight (needs >= 64 GB RAM)", "no"
+		return tr("Too tight (needs >= 64 GB RAM)", "Zu knapp (braucht >= 64 GB RAM)"), "no"
 	}
 	if strings.HasPrefix(entry.ID, "DeepSeek-V4.1-Flash") {
 		if ramGB >= 128 {
-			return "Ideal (0% spill with UD-IQ1_M / STQ-1.75bpw)", "ideal"
+			return tr("Ideal (0% spill with UD-IQ1_M / STQ-1.75bpw)", "Ideal (0% Spill bei UD-IQ1_M / STQ-1.75bpw)"), "ideal"
 		}
 		if ramGB >= 64 {
-			return "Runs with NVMe spill (128 GB RAM recommended)", "hard"
+			return tr("Runs with NVMe spill (128 GB RAM recommended)", "Lauffähig mit NVMe-Spill (empf. 128 GB RAM)"), "hard"
 		}
-		return "Too large (needs >= 64 GB RAM + NVMe)", "no"
+		return tr("Too large (needs >= 64 GB RAM + NVMe)", "Zu groß (braucht >= 64 GB RAM + NVMe)"), "no"
 	}
 	if recRAM > ramGB*2 {
-		return fmt.Sprintf("Too large (%.0f GB RAM recommended, extreme spill)", recRAM), "no"
+		return fmt.Sprintf(tr("Too large (%.0f GB RAM recommended, extreme spill)", "Zu groß (empf. %.0f GB RAM, extremer Spill)"), recRAM), "no"
 	}
 	if recRAM > ramGB {
-		return fmt.Sprintf("Borderline (%.0f GB RAM recommended, SSD spill)", recRAM), "hard"
+		return fmt.Sprintf(tr("Borderline (%.0f GB RAM recommended, SSD spill)", "Grenzwertig (empf. %.0f GB RAM, SSD-Spill)"), recRAM), "hard"
 	}
-	return "Ideal for your hardware", "ideal"
+	return tr("Ideal for your hardware", "Ideal für deine Hardware"), "ideal"
 }
 
 func isCatalogEntryInstalled(entryID, defaultFile string, localNames []string) bool {
@@ -363,7 +363,7 @@ func (a *App) LoadCatalog() []CatalogItem {
 func (a *App) FetchHFFiles(repoID string) ([]HFFile, error) {
 	repoID = strings.TrimSpace(repoID)
 	if repoID == "" {
-		return nil, errors.New("No Hugging Face repository given.")
+		return nil, errors.New(tr("No Hugging Face repository given.", "Kein Hugging-Face-Repository angegeben."))
 	}
 	apiURL := fmt.Sprintf("https://huggingface.co/api/models/%s/tree/main", repoID)
 	client := &http.Client{Timeout: 20 * time.Second}
@@ -380,7 +380,7 @@ func (a *App) FetchHFFiles(repoID string) ([]HFFile, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("Hugging Face API status %d", resp.StatusCode)
+		return nil, fmt.Errorf(tr("Hugging Face API status %d", "Hugging Face API Status %d"), resp.StatusCode)
 	}
 
 	var entries []struct {
@@ -427,16 +427,16 @@ func (a *App) DownloadModel(repoID, filename string) error {
 	repoID = strings.TrimSpace(repoID)
 	filename = strings.TrimSpace(filename)
 	if repoID == "" || filename == "" {
-		return errors.New("Repository or file name is missing.")
+		return errors.New(tr("Repository or file name is missing.", "Repository oder Dateiname fehlt."))
 	}
 	if strings.Contains(filename, "..") {
-		return errors.New("Invalid file name.")
+		return errors.New(tr("Invalid file name.", "Ungültiger Dateiname."))
 	}
 
 	a.dlMu.Lock()
 	if a.dlActive {
 		a.dlMu.Unlock()
-		return errors.New("A model download is already running.")
+		return errors.New(tr("A model download is already running.", "Es läuft bereits ein Modell-Download."))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.dlActive = true
@@ -483,12 +483,12 @@ func (a *App) runModelDownload(ctx context.Context, repoID, filename, modelsDir 
 	}
 	dlURL := fmt.Sprintf("https://huggingface.co/%s/resolve/main/%s", repoID, strings.Join(segments, "/"))
 
-	a.emitLog(fmt.Sprintf("[download] Starting download: %s / %s -> %s", repoID, filename, finalPath), "accent")
+	a.emitLog(fmt.Sprintf(tr("[download] Starting download: %s / %s -> %s", "[download] Starte Download: %s / %s -> %s"), repoID, filename, finalPath), "accent")
 	a.emitEvent("download:progress", DownloadProgress{
 		Active:   true,
 		RepoID:   repoID,
 		FileName: baseName,
-		Status:   "Connecting to Hugging Face...",
+		Status:   tr("Connecting to Hugging Face...", "Verbinde mit Hugging Face..."),
 	})
 
 	req, err := http.NewRequestWithContext(ctx, "GET", dlURL, nil)
@@ -499,7 +499,7 @@ func (a *App) runModelDownload(ctx context.Context, repoID, filename, modelsDir 
 	req.Header.Set("User-Agent", "Basalt-Manager/"+AppVersion)
 	if existing > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", existing))
-		a.emitLog(fmt.Sprintf("[download] Resuming the interrupted download at %.2f GB...", float64(existing)/1e9), "info")
+		a.emitLog(fmt.Sprintf(tr("[download] Resuming the interrupted download at %.2f GB...", "[download] Setze unterbrochenen Download fort ab %.2f GB..."), float64(existing)/1e9), "info")
 	}
 
 	client := &http.Client{Timeout: 0}
@@ -514,11 +514,11 @@ func (a *App) runModelDownload(ctx context.Context, repoID, filename, modelsDir 
 		// Already fully downloaded? Re-request without Range to verify
 		_ = os.Remove(partPath)
 		existing = 0
-		a.emitDownloadError(repoID, baseName, errors.New("The partial file was invalid and has been reset. Please start the download again."))
+		a.emitDownloadError(repoID, baseName, errors.New(tr("The partial file was invalid and has been reset. Please start the download again.", "Teil-Datei ungültig, wurde zurückgesetzt — bitte erneut starten.")))
 		return
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-		a.emitDownloadError(repoID, baseName, fmt.Errorf("HTTP %d from Hugging Face", resp.StatusCode))
+		a.emitDownloadError(repoID, baseName, fmt.Errorf(tr("HTTP %d from Hugging Face", "HTTP %d von Hugging Face"), resp.StatusCode))
 		return
 	}
 
@@ -581,7 +581,7 @@ func (a *App) runModelDownload(ctx context.Context, repoID, filename, modelsDir 
 					Percent:         math.Round(pct*10) / 10,
 					SpeedMBs:        math.Round(speedMBs*10) / 10,
 					ETASeconds:      eta,
-					Status:          fmt.Sprintf("Downloading %s (%.1f MB/s)...", baseName, speedMBs),
+					Status:          fmt.Sprintf(tr("Downloading %s (%.1f MB/s)...", "Lade %s (%.1f MB/s)..."), baseName, speedMBs),
 				})
 			}
 		}
@@ -592,14 +592,14 @@ func (a *App) runModelDownload(ctx context.Context, repoID, filename, modelsDir 
 		if readErr != nil {
 			_ = f.Close()
 			if errors.Is(ctx.Err(), context.Canceled) {
-				a.emitLog(fmt.Sprintf("[download] Cancelled (%s, the partial file is kept so you can resume).", baseName), "warn")
+				a.emitLog(fmt.Sprintf(tr("[download] Cancelled (%s, the partial file is kept so you can resume).", "[download] Abgebrochen (%s — Teil-Datei bleibt zum Fortsetzen erhalten)."), baseName), "warn")
 				a.emitEvent("download:progress", DownloadProgress{
 					Active:          false,
 					RepoID:          repoID,
 					FileName:        baseName,
 					DownloadedBytes: downloaded,
 					TotalBytes:      totalBytes,
-					Status:          "Download paused or cancelled (can be resumed).",
+					Status:          tr("Download paused or cancelled (can be resumed).", "Download pausiert / abgebrochen (fortsetzbar)."),
 				})
 				return
 			}
@@ -621,7 +621,7 @@ func (a *App) runModelDownload(ctx context.Context, repoID, filename, modelsDir 
 	}
 
 	mins := time.Since(startTime).Minutes()
-	a.emitLog(fmt.Sprintf("[download] Done: %s (%.2f GB in %.1f min)", finalPath, float64(downloaded)/1e9, mins), "ok")
+	a.emitLog(fmt.Sprintf(tr("[download] Done: %s (%.2f GB in %.1f min)", "[download] Fertig: %s (%.2f GB in %.1f min)"), finalPath, float64(downloaded)/1e9, mins), "ok")
 	a.emitEvent("download:progress", DownloadProgress{
 		Active:          false,
 		RepoID:          repoID,
@@ -629,7 +629,7 @@ func (a *App) runModelDownload(ctx context.Context, repoID, filename, modelsDir 
 		DownloadedBytes: downloaded,
 		TotalBytes:      downloaded,
 		Percent:         100,
-		Status:          fmt.Sprintf("Downloaded: %s (%.2f GB)", baseName, float64(downloaded)/1e9),
+		Status:          fmt.Sprintf(tr("Downloaded: %s (%.2f GB)", "Fertig geladen: %s (%.2f GB)"), baseName, float64(downloaded)/1e9),
 		Done:            true,
 	})
 
@@ -640,12 +640,12 @@ func (a *App) runModelDownload(ctx context.Context, repoID, filename, modelsDir 
 }
 
 func (a *App) emitDownloadError(repoID, filename string, err error) {
-	a.emitLog(fmt.Sprintf("[download] Error (%s): %v", filename, err), "err")
+	a.emitLog(fmt.Sprintf(tr("[download] Error (%s): %v", "[download] Fehler (%s): %v"), filename, err), "err")
 	a.emitEvent("download:progress", DownloadProgress{
 		Active:   false,
 		RepoID:   repoID,
 		FileName: filename,
-		Status:   "Download failed",
+		Status:   tr("Download failed", "Download fehlgeschlagen"),
 		Error:    err.Error(),
 	})
 }

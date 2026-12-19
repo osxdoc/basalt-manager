@@ -211,7 +211,7 @@ func (a *App) handleServerLine(cmd *exec.Cmd, line string) {
 		if mdl, ok := pickShortModel(line, active); ok && avail-over > 1 {
 			b := round1(avail - over - fitRAMHeadroomGiB)
 			a.storeLearned(mdl.FileName, "resident-budget-gib", b)
-			a.emitLog(fmt.Sprintf("[manager] Hardware fit: RAM budget for %s lowered to %.1f GiB (free right now: %.1f GiB).", mdl.Alias, b, avail), "warn")
+			a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: RAM budget for %s lowered to %.1f GiB (free right now: %.1f GiB).", "[manager] Hardware-Anpassung: RAM-Budget für %s auf %.1f GiB gesenkt (gerade frei: %.1f GiB)."), mdl.Alias, b, avail), "warn")
 			a.scheduleFitRestart()
 		}
 		return
@@ -228,7 +228,7 @@ func (a *App) handleServerLine(cmd *exec.Cmd, line string) {
 		a.fitMu.Unlock()
 		if act {
 			a.storeLearned(mdl.FileName, fitKVLimitKey, limit)
-			a.emitLog(fmt.Sprintf("[manager] Hardware fit: the fixed KV pool for %s does not fit on the card (limit %d tokens). Saved; larger floors are no longer written for this model.", mdl.Alias, limit), "warn")
+			a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: the fixed KV pool for %s does not fit on the card (limit %d tokens). Saved; larger floors are no longer written for this model.", "[manager] Hardware-Anpassung: Der feste KV-Pool passt für %s nicht auf die Karte (Grenze %d Tokens). Gespeichert; größere Floors werden für dieses Modell nicht mehr geschrieben."), mdl.Alias, limit), "warn")
 			a.scheduleFitRestart()
 		}
 		return
@@ -245,7 +245,7 @@ func (a *App) handleServerLine(cmd *exec.Cmd, line string) {
 		}
 		a.fitMu.Unlock()
 		if tell {
-			a.emitLog(fmt.Sprintf("[manager] %s has too little room on the card to read long texts quickly, so it reads them more slowly. Free up graphics memory (games, browsers), choose less context or start a test run.", mdl.Alias), "warn")
+			a.emitLog(fmt.Sprintf(tr("[manager] %s has too little room on the card to read long texts quickly, so it reads them more slowly. Free up graphics memory (games, browsers), choose less context or start a test run.", "[manager] %s hat auf der Karte zu wenig Platz, um lange Texte zügig einzulesen, und liest sie deshalb langsamer. Grafikspeicher freigeben (Spiele, Browser), weniger Kontext wählen oder einen Testlauf starten."), mdl.Alias), "warn")
 		}
 		return
 	}
@@ -270,16 +270,16 @@ func (a *App) handleServerLine(cmd *exec.Cmd, line string) {
 
 	layout, known := archExpertLayout[mdl.Arch]
 	if !known {
-		a.emitLog(fmt.Sprintf("[manager] Hardware fit: %s is %d MiB short on the card for the prompt path. The manager knows no expert split for this model. Lower expert-cache by hand, or use fewer slots or less context.", mdl.Alias, shortMiB), "err")
+		a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: %s is %d MiB short on the card for the prompt path. The manager knows no expert split for this model. Lower expert-cache by hand, or use fewer slots or less context.", "[manager] Hardware-Anpassung: %s fehlen %d MiB auf der Karte für den Prompt-Pfad. Für dieses Modell kennt der Manager keine Experten-Aufteilung — expert-cache manuell senken oder Slots/Kontext verkleinern."), mdl.Alias, shortMiB), "err")
 		return
 	}
 	perLayer, blobs, ok := suggestedExpertCache(layout, offCard, shortMiB)
 	if !ok {
-		a.emitLog(fmt.Sprintf("[manager] Hardware fit: %s is %d MiB short on the card, and fewer experts on the card no longer help. Use fewer slots or less context.", mdl.Alias, shortMiB), "err")
+		a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: %s is %d MiB short on the card, and fewer experts on the card no longer help. Use fewer slots or less context.", "[manager] Hardware-Anpassung: %s fehlen %d MiB auf der Karte, und weniger Experten auf der Karte reichen nicht mehr. Slots oder Kontext verkleinern."), mdl.Alias, shortMiB), "err")
 		return
 	}
 	a.storeLearned(mdl.FileName, "expert-cache", blobs)
-	a.emitLog(fmt.Sprintf("[manager] Hardware fit: %s is %d MiB short on the card for the prompt path. Experts on the card %d → %d per layer (expert-cache %d) saved for this model; the freed space holds the prompt and images.", mdl.Alias, shortMiB, layout.Experts-offCard, perLayer, blobs), "warn")
+	a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: %s is %d MiB short on the card for the prompt path. Experts on the card %d → %d per layer (expert-cache %d) saved for this model; the freed space holds the prompt and images.", "[manager] Hardware-Anpassung: %s fehlen %d MiB auf der Karte für den Prompt-Pfad. Experten auf der Karte %d → %d pro Layer (expert-cache %d) für dieses Modell gespeichert; der frei bleibende Platz trägt Prompt und Bilder."), mdl.Alias, shortMiB, layout.Experts-offCard, perLayer, blobs), "warn")
 	a.scheduleFitRestart()
 }
 
@@ -292,10 +292,10 @@ func (a *App) scheduleFitRestart() {
 	}
 	a.fitMu.Unlock()
 	if restart {
-		a.emitLog("[manager] Restarting Basalt with the adjusted values...", "warn")
+		a.emitLog(tr("[manager] Restarting Basalt with the adjusted values...", "[manager] Starte Basalt mit den angepassten Werten neu..."), "warn")
 		go a.restartForFit()
 	} else {
-		a.emitLog("[manager] No automatic restart (already tried). Please check the notes above and restart by hand.", "err")
+		a.emitLog(tr("[manager] No automatic restart (already tried). Please check the notes above and restart by hand.", "[manager] Automatischer Neustart ausgesetzt (bereits versucht) — bitte Hinweise oben prüfen und manuell neu starten."), "err")
 	}
 }
 
@@ -312,8 +312,8 @@ func (a *App) restartForFit() {
 		a.fitMu.Lock()
 		a.fitRestartPending = false
 		a.fitMu.Unlock()
-		a.emitEvent("server:failed", StartFailure{Title: "The automatic restart did not work.", Detail: err.Error()})
-		a.emitLog(fmt.Sprintf("[manager] Restart failed: %v", err), "err")
+		a.emitEvent("server:failed", StartFailure{Title: tr("The automatic restart did not work.", "Der automatische Neustart hat nicht geklappt."), Detail: err.Error()})
+		a.emitLog(fmt.Sprintf(tr("[manager] Restart failed: %v", "[manager] Neustart fehlgeschlagen: %v"), err), "err")
 	}
 }
 

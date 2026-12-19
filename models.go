@@ -9,7 +9,7 @@ import (
 
 const (
 	AppTitle          = "Basalt Manager"
-	AppVersion        = "2.6.0"
+	AppVersion        = "2.7.0"
 	GitHubRepo        = "jesdga95/basalt"
 	GitHubLatestAPI   = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
 	GitHubReleasesAPI = "https://api.github.com/repos/" + GitHubRepo + "/releases?per_page=6"
@@ -229,6 +229,8 @@ type AppState struct {
 	SavedForm    *ServerConfigForm                 `json:"saved_form,omitempty"`
 	// Measurements: per model file, the result of the last test run
 	Measurements map[string]Measurement `json:"measurements,omitempty"`
+	// Language: "en" or "de"; empty follows Windows
+	Language string `json:"language,omitempty"`
 }
 
 type ContextLimitInfo struct {

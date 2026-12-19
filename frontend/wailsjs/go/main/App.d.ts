@@ -26,6 +26,8 @@ export function GetAutoInfo(arg1:main.ServerConfigForm):Promise<main.AutoInfo>;
 
 export function GetInitialBundle():Promise<main.InitialBundle>;
 
+export function GetLanguage():Promise<string>;
+
 export function GetServerTelemetry():Promise<main.ServerTelemetry>;
 
 export function GetWebUIProxyPort():Promise<number>;
@@ -81,6 +83,8 @@ export function SaveFormState(arg1:main.ServerConfigForm):Promise<void>;
 export function SaveProbeOverrides(arg1:string,arg2:Record<string, any>):Promise<Record<string, Record<string, any>>>;
 
 export function ScanLocalModels():Promise<Array<main.LocalModel>>;
+
+export function SetLanguage(arg1:string):Promise<void>;
 
 export function SetMonitorPort(arg1:number):Promise<void>;
 

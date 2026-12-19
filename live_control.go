@@ -128,7 +128,7 @@ func (a *App) LiveLoadModel(alias string) (string, error) {
 	if code >= 400 {
 		return "", extractAPIError(parsed, raw, code)
 	}
-	msg := fmt.Sprintf("Model loaded/switched (%s)", alias)
+	msg := fmt.Sprintf(tr("Model loaded/switched (%s)", "Modell geladen/gewechselt (%s)"), alias)
 	if st, ok := parsed["status"].(string); ok && st != "" {
 		msg = fmt.Sprintf("/v1/load: %s (%s)", st, alias)
 	}
@@ -148,7 +148,7 @@ func (a *App) LiveUnloadModel(alias string) (string, error) {
 	if code >= 400 {
 		return "", extractAPIError(parsed, raw, code)
 	}
-	msg := "Model unloaded (VRAM released)"
+	msg := tr("Model unloaded (VRAM released)", "Modell entladen (VRAM freigegeben)")
 	if st, ok := parsed["status"].(string); ok && st != "" {
 		msg = fmt.Sprintf("/v1/unload: %s", st)
 	}
@@ -172,11 +172,11 @@ func (a *App) LiveSetVRAM(reserveMiB int) (string, error) {
 	}
 	var msg string
 	if code == 202 {
-		msg = fmt.Sprintf("VRAM reserve (%v MiB) queued. It applies after the running request.", val)
+		msg = fmt.Sprintf(tr("VRAM reserve (%v MiB) queued. It applies after the running request.", "VRAM-Reserve (%v MiB) eingereiht — wird nach laufendem Request angewendet."), val)
 	} else if reserveMiB < 0 {
-		msg = "VRAM reserve reset to its start value."
+		msg = tr("VRAM reserve reset to its start value.", "VRAM-Reserve auf Startwert zurückgesetzt.")
 	} else {
-		msg = fmt.Sprintf("VRAM reserve set to %d MiB while running.", reserveMiB)
+		msg = fmt.Sprintf(tr("VRAM reserve set to %d MiB while running.", "VRAM-Reserve live auf %d MiB gesetzt."), reserveMiB)
 	}
 	a.emitLog("[live] "+msg, "accent")
 	return msg, nil
@@ -194,9 +194,9 @@ func (a *App) LiveDumpTrace() (string, error) {
 	if p, ok := parsed["path"].(string); ok {
 		path = p
 	}
-	msg := "Flight recorder trace created"
+	msg := tr("Flight recorder trace created", "Flight-Recorder Trace erstellt")
 	if path != "" {
-		msg = fmt.Sprintf("Trace saved: %s (open it in ui.perfetto.dev)", path)
+		msg = fmt.Sprintf(tr("Trace saved: %s (open it in ui.perfetto.dev)", "Trace gespeichert: %s (öffnen in ui.perfetto.dev)"), path)
 	}
 	a.emitLog("[live] "+msg, "ok")
 	return msg, nil
@@ -215,7 +215,7 @@ func (a *App) LiveClearCache() (string, error) {
 	ramMiB := jsonToInt(parsed["ram_mib"], 0)
 	diskConvs := jsonToInt(parsed["disk_conversations"], 0)
 	diskMiB := jsonToInt(parsed["disk_mib"], 0)
-	msg := fmt.Sprintf("Conversation cache cleared: RAM %d chats (%d MiB), disk %d chats (%d MiB).", ramConvs, ramMiB, diskConvs, diskMiB)
+	msg := fmt.Sprintf(tr("Conversation cache cleared: RAM %d chats (%d MiB), disk %d chats (%d MiB).", "Conversation-Cache geleert: RAM %d Chats (%d MiB), Disk %d Chats (%d MiB)."), ramConvs, ramMiB, diskConvs, diskMiB)
 	a.emitLog("[live] "+msg, "ok")
 	return msg, nil
 }
@@ -253,7 +253,7 @@ func (a *App) findLatestRunningRequestID() (string, error) {
 			return r.ID, nil
 		}
 	}
-	return "", errors.New("Found no running request whose thinking could be ended.")
+	return "", errors.New(tr("Found no running request whose thinking could be ended.", "Kein laufender Request zum Abbrechen des Thinkings gefunden."))
 }
 
 func (a *App) LiveAnswerNow(requestID string) (string, error) {
@@ -272,7 +272,7 @@ func (a *App) LiveAnswerNow(requestID string) (string, error) {
 	if code >= 400 {
 		return "", extractAPIError(parsed, raw, code)
 	}
-	msg := fmt.Sprintf("Answer now sent for %s (thinking ends).", rid)
+	msg := fmt.Sprintf(tr("Answer now sent for %s (thinking ends).", "Answer-Now ausgelöst für %s (Thinking wird beendet)."), rid)
 	a.emitLog("[live] "+msg, "accent")
 	return msg, nil
 }

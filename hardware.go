@@ -197,7 +197,7 @@ func queryBasaltReclaimMiB() string {
 
 func collectHardwareInfo() HardwareInfo {
 	gpus := queryAllGPUs()
-	primary := GPUInfo{Name: "No NVIDIA GPU detected"}
+	primary := GPUInfo{Name: tr("No NVIDIA GPU detected", "Keine NVIDIA GPU erkannt")}
 	if len(gpus) > 0 {
 		primary = gpus[0]
 	}

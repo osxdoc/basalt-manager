@@ -29,7 +29,7 @@ func (a *App) startWebUIProxy() {
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		a.emitLog(fmt.Sprintf("[proxy] Could not start the local web UI proxy: %v", err), "warn")
+		a.emitLog(fmt.Sprintf(tr("[proxy] Could not start the local web UI proxy: %v", "[proxy] Konnte lokalen WebUI-Proxy nicht starten: %v"), err), "warn")
 		return
 	}
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
@@ -222,7 +222,7 @@ func (a *App) newWebUIProxyHandler() http.Handler {
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusBadGateway)
-			_, _ = w.Write([]byte("Cannot reach the Basalt server: " + err.Error()))
+			_, _ = w.Write([]byte(tr("Cannot reach the Basalt server: ", "Basalt Server nicht erreichbar: ") + err.Error()))
 		},
 	}
 	return rp

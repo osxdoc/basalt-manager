@@ -14,6 +14,7 @@ A Windows desktop app for the [Basalt](https://github.com/jesdga95/basalt) infer
 - **Downloads models:** The catalog shows which models fit your hardware and downloads them from Hugging Face.
 - **Updates Basalt:** New versions are downloaded, checked by SHA-256 and installed. Your models and settings are kept.
 - **Chat and live view:** Both open straight from the manager.
+- **English and German:** The manager follows your Windows language. You can change it in the settings.
 
 ## Requirements
 

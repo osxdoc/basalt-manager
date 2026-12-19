@@ -191,28 +191,28 @@ func (a *App) RunPreflightCheck(form ServerConfigForm) PreflightReport {
 	exe := a.basaltExe()
 	hasExe := fileExists(exe)
 	if !hasExe {
-		add("err", "Basalt binary is missing", fmt.Sprintf("%s not found.", exe))
+		add("err", tr("Basalt binary is missing", "Basalt Binary fehlt"), fmt.Sprintf(tr("%s not found.", "%s nicht gefunden."), exe))
 	} else {
-		add("ok", "Basalt engine ready", fmt.Sprintf("%s (%s)", a.installedVersion, exe))
+		add("ok", tr("Basalt engine ready", "Basalt Engine bereit"), fmt.Sprintf("%s (%s)", a.installedVersion, exe))
 	}
 
 	// 2. Selected models
 	if len(form.SelectedModelPaths) == 0 {
-		add("err", "No model selected", "Please tick at least one local .basalt model.")
+		add("err", tr("No model selected", "Kein Modell ausgewählt"), tr("Please tick at least one local .basalt model.", "Bitte mindestens ein lokales .basalt Modell anhaken."))
 	} else {
-		add("ok", "Models selected", fmt.Sprintf("%d local model(s) active in the router.", len(form.SelectedModelPaths)))
+		add("ok", tr("Models selected", "Modelle gewählt"), fmt.Sprintf(tr("%d local model(s) active in the router.", "%d lokale(s) Modell(e) im Router aktiv."), len(form.SelectedModelPaths)))
 	}
 
 	// 3. Consistency checks (also works offline without basalt.exe)
 	gpuSpec := strings.TrimSpace(form.GPU)
 	if isMultiGPUSpec(gpuSpec) && strings.TrimSpace(form.GPUMode) == "" {
-		add("err", "Multi-GPU without gpu-mode", fmt.Sprintf("gpu=%q names several cards. Basalt then requires gpu-mode (peer, split or pool).", gpuSpec))
+		add("err", tr("Multi-GPU without gpu-mode", "Multi-GPU ohne gpu-mode"), fmt.Sprintf(tr("gpu=%q names several cards. Basalt then requires gpu-mode (peer, split or pool).", "gpu=%q benennt mehrere Karten — Basalt verlangt dazu gpu-mode (peer, split oder pool)."), gpuSpec))
 	} else if !isMultiGPUSpec(gpuSpec) && strings.TrimSpace(form.GPUMode) != "" {
-		add("warn", "gpu-mode ignored with a single GPU", "gpu-mode is only written to the config with 2 or more GPUs (e.g. gpu=0,1 or all).")
+		add("warn", tr("gpu-mode ignored with a single GPU", "gpu-mode bei Single-GPU ignoriert"), tr("gpu-mode is only written to the config with 2 or more GPUs (e.g. gpu=0,1 or all).", "gpu-mode wird erst ab 2 GPUs (z. B. gpu=0,1 oder all) in die Config geschrieben."))
 	}
 
 	if strings.TrimSpace(form.WebHost) != "" && strings.TrimSpace(form.WebPort) == "" {
-		add("warn", "web-host ignored without web-port", "Basalt needs --web-port for --web-host to take effect.")
+		add("warn", tr("web-host ignored without web-port", "web-host ohne web-port ignoriert"), tr("Basalt needs --web-port for --web-host to take effect.", "Basalt verlangt --web-port, damit --web-host aktiv wird."))
 	}
 	if wp, ok := parseOptInt(form.WebPort); ok && wp > 0 {
 		port := form.Port
@@ -220,18 +220,18 @@ func (a *App) RunPreflightCheck(form ServerConfigForm) PreflightReport {
 			port = 8080
 		}
 		if wp == port {
-			add("err", "web-port equals the API port", fmt.Sprintf("--web-port (%d) must differ from the API port (%d).", wp, port))
+			add("err", tr("web-port equals the API port", "web-port entspricht API-Port"), fmt.Sprintf(tr("--web-port (%d) must differ from the API port (%d).", "--web-port (%d) muss sich vom API-Port (%d) unterscheiden."), wp, port))
 		}
 	}
 	if mlm, ok := parseOptInt(form.MaxLoadedModels); ok && mlm > 1 && len(form.SelectedModelPaths) < 2 {
-		add("warn", "max-loaded-models > 1 with only 1 model", "Several models loaded at once need at least 2 models on separate GPUs.")
+		add("warn", tr("max-loaded-models > 1 with only 1 model", "max-loaded-models > 1 mit nur 1 Modell"), tr("Several models loaded at once need at least 2 models on separate GPUs.", "Mehrere gleichzeitig geladene Modelle benötigen mindestens 2 Modelle auf getrennten GPUs."))
 	}
 
 	extSamplerSet := strings.TrimSpace(form.TFS) != "" || strings.TrimSpace(form.Typical) != "" ||
 		strings.TrimSpace(form.TopA) != "" || strings.TrimSpace(form.XTCProbability) != "" ||
 		strings.TrimSpace(form.SmoothingFactor) != "" || strings.TrimSpace(form.DynatempMin) != ""
 	if extSamplerSet && !strings.EqualFold(strings.TrimSpace(form.MoreSamplers), "on") {
-		add("err", "Extended samplers without --more-samplers on", "TFS/Typical/Top-A/XTC/Dynatemp/Smoothing need the option more-samplers = on.")
+		add("err", tr("Extended samplers without --more-samplers on", "Erweiterte Sampler ohne --more-samplers on"), tr("TFS/Typical/Top-A/XTC/Dynatemp/Smoothing need the option more-samplers = on.", "TFS/Typical/Top-A/XTC/Dynatemp/Smoothing benötigen im Tab 'Sampling & Grammatik' die Option more-samplers = on."))
 	}
 
 	// 4. Native Basalt v0.8.0 config check + doctor --json (if binary available)
@@ -261,14 +261,14 @@ func (a *App) RunPreflightCheck(form ServerConfigForm) PreflightReport {
 	if hasExe && tmpCfgPath != "" {
 		if cc, ok := a.runBasaltConfigCheck(exe, tmpCfgPath); ok {
 			if cc.OK {
-				add("ok", "Basalt config check", "All keys, values and engine flags validated by 'basalt config check'.")
+				add("ok", tr("Basalt config check", "Basalt Config-Check"), tr("All keys, values and engine flags validated by 'basalt config check'.", "Alle Keys, Werte & Engine-Flags durch 'basalt config check' validiert."))
 			} else {
 				for _, ce := range cc.Errors {
 					place := ce.Path
 					if place == "" {
 						place = "config"
 					}
-					add("err", fmt.Sprintf("Config error (%s)", place), ce.Message)
+					add("err", fmt.Sprintf(tr("Config error (%s)", "Config-Fehler (%s)"), place), ce.Message)
 				}
 			}
 		}
@@ -278,17 +278,17 @@ func (a *App) RunPreflightCheck(form ServerConfigForm) PreflightReport {
 		if doc, ok := a.runBasaltDoctor(exe, tmpCfgPath, modelsDir); ok {
 			doctorRan = true
 			idLabels := map[string]string{
-				"driver":    "Doctor: NVIDIA driver",
+				"driver":    tr("Doctor: NVIDIA driver", "Doctor: NVIDIA Treiber"),
 				"gpu":       "Doctor: Blackwell GPU",
 				"cublas":    "Doctor: CUDA 13 cuBLAS",
-				"ram":       "Doctor: system RAM",
+				"ram":       tr("Doctor: system RAM", "Doctor: System-RAM"),
 				"python":    "Doctor: Python / uv.lock",
-				"config":    "Doctor: configuration",
-				"model":     "Doctor: model files",
-				"port":      "Doctor: API port",
-				"web_port":  "Doctor: web UI port",
-				"disk":      "Doctor: disk space",
-				"arguments": "Doctor: CLI arguments",
+				"config":    tr("Doctor: configuration", "Doctor: Konfiguration"),
+				"model":     tr("Doctor: model files", "Doctor: Modelldateien"),
+				"port":      tr("Doctor: API port", "Doctor: API-Port"),
+				"web_port":  tr("Doctor: web UI port", "Doctor: WebUI-Port"),
+				"disk":      tr("Doctor: disk space", "Doctor: Festplattenspeicher"),
+				"arguments": tr("Doctor: CLI arguments", "Doctor: CLI-Argumente"),
 			}
 			for _, chk := range doc.Checks {
 				lvl := "ok"
@@ -317,31 +317,31 @@ func (a *App) RunPreflightCheck(form ServerConfigForm) PreflightReport {
 		srvPort := a.serverPort
 		a.procMu.Unlock()
 		if srvRunning && srvPort == port {
-			add("ok", fmt.Sprintf("Port %d", port), "Currently used by the running Basalt server.")
+			add("ok", fmt.Sprintf("Port %d", port), tr("Currently used by the running Basalt server.", "Wird aktuell vom laufenden Basalt-Server genutzt."))
 		} else {
 			ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 			if err != nil {
-				add("err", fmt.Sprintf("Port %d already in use", port), "Another process uses this port. Change the port or end that process.")
+				add("err", fmt.Sprintf(tr("Port %d already in use", "Port %d bereits belegt"), port), tr("Another process uses this port. Change the port or end that process.", "Ein anderer Prozess belegt diesen Port — bitte Port ändern oder Prozess beenden."))
 			} else {
 				_ = ln.Close()
-				add("ok", fmt.Sprintf("Port %d free", port), "The TCP port is available.")
+				add("ok", fmt.Sprintf(tr("Port %d free", "Port %d frei"), port), tr("The TCP port is available.", "TCP-Port ist verfügbar."))
 			}
 		}
 
 		if dll := findCUDA13DLL(); dll != "" {
-			add("ok", "CUDA 13 cuBLAS found", dll)
+			add("ok", tr("CUDA 13 cuBLAS found", "CUDA 13 cuBLAS gefunden"), dll)
 		} else {
-			add("warn", "CUDA 13 cuBLAS DLL not in PATH", "cublas64_13.dll not found directly in PATH/CUDA_PATH. If Basalt does not start, add CUDA 13 bin\\x64 to PATH.")
+			add("warn", tr("CUDA 13 cuBLAS DLL not in PATH", "CUDA 13 cuBLAS DLL nicht im PATH"), tr("cublas64_13.dll not found directly in PATH/CUDA_PATH. If Basalt does not start, add CUDA 13 bin\\x64 to PATH.", "cublas64_13.dll nicht direkt in PATH/CUDA_PATH gefunden — falls Basalt nicht startet, CUDA 13 bin\\x64 in PATH aufnehmen."))
 		}
 	}
 
 	// 5. FFmpeg check (needed for Video input on Qwen4 / Flash-Next / 27B)
 	if ff, err := exec.LookPath("ffmpeg.exe"); err == nil {
-		add("ok", "FFmpeg available (video)", ff)
+		add("ok", tr("FFmpeg available (video)", "FFmpeg verfügbar (Video)"), ff)
 	} else if ff, err := exec.LookPath("ffmpeg"); err == nil {
-		add("ok", "FFmpeg available (video)", ff)
+		add("ok", tr("FFmpeg available (video)", "FFmpeg verfügbar (Video)"), ff)
 	} else {
-		add("warn", "FFmpeg not found", "Not needed for text and images; video input (Qwen4/Flash-Next/27B) needs FFmpeg 6–9 in PATH.")
+		add("warn", tr("FFmpeg not found", "FFmpeg nicht gefunden"), tr("Not needed for text and images; video input (Qwen4/Flash-Next/27B) needs FFmpeg 6–9 in PATH.", "Für Text & Bilder nicht nötig; Video-Eingaben (Qwen4/Flash-Next/27B) benötigen FFmpeg 6–9 im PATH."))
 	}
 
 	// 6. Native --gpu-plan dry-run memory check (Basalt v0.8.0) with fallback estimate
@@ -359,7 +359,7 @@ func (a *App) RunPreflightCheck(form ServerConfigForm) PreflightReport {
 	// Model fit: settings the selected models refuse are dropped or adapted in the config
 	for _, m := range selectedModels {
 		for _, fn := range modelFitNotes(m, form) {
-			add("warn", fmt.Sprintf("%s: %s adjusted", m.Alias, fn.Setting), fn.Detail)
+			add("warn", fmt.Sprintf(tr("%s: %s adjusted", "%s: %s angepasst"), m.Alias, fn.Setting), fn.Detail)
 		}
 	}
 
@@ -377,7 +377,7 @@ func (a *App) RunPreflightCheck(form ServerConfigForm) PreflightReport {
 			summary, planErr := a.runModelMemoryDryRun(exe, m, form, hw, reclaimMiB)
 			if planErr != "" {
 				plannedAny = true
-				add("err", fmt.Sprintf("GPU plan (%s)", m.Alias), planErr)
+				add("err", fmt.Sprintf(tr("GPU plan (%s)", "GPU-Plan (%s)"), m.Alias), planErr)
 				continue
 			}
 			if summary != nil {
@@ -390,15 +390,15 @@ func (a *App) RunPreflightCheck(form ServerConfigForm) PreflightReport {
 				}
 				var parts []string
 				if summary.TotalExperts > 0 {
-					parts = append(parts, fmt.Sprintf("VRAM: %d/%d experts (%.1f%%), host RAM: %d experts",
+					parts = append(parts, fmt.Sprintf(tr("VRAM: %d/%d experts (%.1f%%), host RAM: %d experts", "VRAM: %d/%d Experten (%.1f%%), Host-RAM: %d Experten"),
 						summary.VRAMExperts, summary.TotalExperts, summary.VRAMShare*100.0, summary.HostExperts))
 				}
 				if summary.CardTotalMiB > 0 {
-					parts = append(parts, fmt.Sprintf("GPU use: %.1f / %.1f GiB",
+					parts = append(parts, fmt.Sprintf(tr("GPU use: %.1f / %.1f GiB", "GPU-Belegung: %.1f / %.1f GiB"),
 						float64(summary.CardUsedMiB)/1024.0, float64(summary.CardTotalMiB)/1024.0))
 				}
 				if summary.HostTotalGiB > 0 {
-					parts = append(parts, fmt.Sprintf("Host RAM needed: %.1f GiB", summary.HostTotalGiB))
+					parts = append(parts, fmt.Sprintf(tr("Host RAM needed: %.1f GiB", "Host-RAM-Bedarf: %.1f GiB"), summary.HostTotalGiB))
 				}
 				if len(summary.LargestContext) > 0 {
 					var ctxParts []string
@@ -408,13 +408,13 @@ func (a *App) RunPreflightCheck(form ServerConfigForm) PreflightReport {
 						}
 					}
 					if len(ctxParts) > 0 {
-						parts = append(parts, "Max context ("+strings.Join(ctxParts, ", ")+")")
+						parts = append(parts, tr("Max context (", "Max-Kontext (")+strings.Join(ctxParts, ", ")+")")
 					}
 				}
 				if summary.Why != "" {
 					parts = append(parts, summary.Why)
 				}
-				add(lvl, fmt.Sprintf("GPU memory plan (%s · %s)", m.Alias, strings.ToUpper(summary.Verdict)), strings.Join(parts, " | "))
+				add(lvl, fmt.Sprintf(tr("GPU memory plan (%s · %s)", "GPU-Speicherplan (%s · %s)"), m.Alias, strings.ToUpper(summary.Verdict)), strings.Join(parts, " | "))
 			}
 		}
 	}
@@ -435,9 +435,9 @@ func (a *App) RunPreflightCheck(form ServerConfigForm) PreflightReport {
 				ramNeededGB = 0
 			}
 			if ramNeededGB > hw.RAMTotalGB*0.95 {
-				add("warn", "RAM budget tight", fmt.Sprintf("Estimated ~%.1f GiB RAM needed for %s incl. conversation cache and reserve (system: %.1f GiB, free now: %.1f GiB).", ramNeededGB, maxModelName, hw.RAMTotalGB, hw.RAMFreeGB))
+				add("warn", tr("RAM budget tight", "RAM-Budget knapp"), fmt.Sprintf(tr("Estimated ~%.1f GiB RAM needed for %s incl. conversation cache and reserve (system: %.1f GiB, free now: %.1f GiB).", "Geschätzt ~%.1f GiB RAM-Bedarf für %s inkl. Conv-Cache & Reserve (System: %.1f GiB, aktuell frei: %.1f GiB)."), ramNeededGB, maxModelName, hw.RAMTotalGB, hw.RAMFreeGB))
 			} else {
-				add("ok", "RAM budget plausible", fmt.Sprintf("Estimated ~%.1f GiB RAM needed for %s with %.1f GiB system RAM (free: %.1f GiB).", ramNeededGB, maxModelName, hw.RAMTotalGB, hw.RAMFreeGB))
+				add("ok", tr("RAM budget plausible", "RAM-Budget plausibel"), fmt.Sprintf(tr("Estimated ~%.1f GiB RAM needed for %s with %.1f GiB system RAM (free: %.1f GiB).", "Geschätzt ~%.1f GiB RAM-Bedarf für %s bei %.1f GiB System-RAM (frei: %.1f GiB)."), ramNeededGB, maxModelName, hw.RAMTotalGB, hw.RAMFreeGB))
 			}
 		}
 	}
