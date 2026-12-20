@@ -184,7 +184,7 @@ func (a *App) fitFormToHardware(exe string, form ServerConfigForm) ServerConfigF
 			}
 		}
 		if b, ok := learnedBudgetFor(fit, m.FileName); ok {
-			a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: %s starts with the RAM budget learned on this PC, at least %.1f GiB.", "[manager] Hardware-Anpassung: %s startet mit dem auf diesem Rechner gelernten RAM-Budget von mindestens %.1f GiB."), m.Alias, b), "info")
+			a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: %s starts with the RAM budget learned on this PC (at most %.1f GiB).", "[manager] Hardware-Anpassung: %s startet mit dem auf diesem Rechner gelernten RAM-Budget (höchstens %.1f GiB)."), m.Alias, b), "info")
 		}
 		if r, ok := fitRAMReserveFor(fit, m.FileName); ok {
 			a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: %s starts with its own RAM reserve of %d MiB (instead of %d MiB from the form).", "[manager] Hardware-Anpassung: %s startet mit eigener RAM-Reserve %d MiB (statt %d MiB aus dem Formular)."), m.Alias, r, form.RAMReserveMiB), "info")

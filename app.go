@@ -178,6 +178,7 @@ type App struct {
 	fitRestarts   int
 	fitHandled    bool
 	narrowWarned  bool // the slow-prompt hint was given for this server process
+	otherRAMWarned bool // the other-programs RAM hint was given for this server process
 	// a restart with adapted values is on its way: its exit is not a failure
 	fitRestartPending bool
 	serverTail        []string

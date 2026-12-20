@@ -686,13 +686,7 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 		}
 		// Learned on this machine: a RAM budget that fits beside everything else
 		if learned, ok := learnedBudgetFor(fitOverrides, m.FileName); ok {
-			cur, _ := parseOptFloat(form.ResidentBudgetGiB)
-			if v, ok := toFloat(entry["resident-budget-gib"]); ok {
-				cur = v
-			}
-			if learned > cur {
-				entry["resident-budget-gib"] = learned
-			}
+			entry["resident-budget-gib"] = learned
 		}
 		// Stored for this model: its own RAM reserve, so a preset cannot undo it
 		if v, ok := fitRAMReserveFor(fitOverrides, m.FileName); ok {
@@ -1290,6 +1284,7 @@ func (a *App) startServer(form ServerConfigForm, autoRestart bool) (ServerTeleme
 	a.lastStartForm = &userForm
 	a.fitHandled = false
 	a.narrowWarned = false
+	a.otherRAMWarned = false
 	a.fitRestartPending = false
 	a.serverTail = nil
 	if !autoRestart {

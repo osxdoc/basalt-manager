@@ -114,3 +114,86 @@ func TestRAMReserveAndSlotsStayPerModel(t *testing.T) {
 		t.Errorf("engine reserve changed: %v", eng["ram-reserve-mib"])
 	}
 }
+
+func TestParseObservedRAMAndRAMLowStop(t *testing.T) {
+	cases := []struct {
+		line string
+		want float64
+	}{
+		{"12-20 11:44:45 basalt mistral5: weights: 4.28 GiB on the card, experts (MXFP4) 3.25 GiB on the cards (36 of 512 a layer), 45.32 GiB in RAM, embedding 1.50 GiB in RAM; context 262144", 45.32},
+		{"12-19 21:16:08 basalt deepseek41: RAM expert tier 29.8 GiB (93 of 384 experts per layer) loaded in 13.9 s", 29.8},
+		{"12-20 00:33:26 basalt generate: resident RAM mode: 17.55 GiB of experts in RAM (page-locked), 5984 in the GPU cache", 17.55},
+		{"[server] auto pool=7 ram-experts=34.5GiB", 34.5},
+	}
+	for _, tc := range cases {
+		got, ok := parseObservedRAMExpertsGiB(tc.line)
+		if !ok || got != tc.want {
+			t.Errorf("parseObservedRAMExpertsGiB(%q) = %v, %v; want %v", tc.line, got, ok, tc.want)
+		}
+	}
+
+	free, guard, lower, other, ok := parseRAMLowStop("[server] error: engine reported RAM low (2029 MiB free < 2048 MiB guard): request stopped; lower --resident-budget-gib")
+	if !ok || !lower || free != 2029 || guard != 2048 || other != 0 {
+		t.Fatalf("budget stop: got free=%d guard=%d lower=%v other=%d ok=%v", free, guard, lower, other, ok)
+	}
+	free, guard, lower, other, ok = parseRAMLowStop("12-15 23:10:16 basalt: error: RAM critical (851 MiB free < 1024 MiB hard floor): request stopped; other programs took 6307 MiB since the engine was ready")
+	if !ok || lower || free != 851 || guard != 1024 || other != 6307 {
+		t.Fatalf("other-programs stop: got free=%d guard=%d lower=%v other=%d ok=%v", free, guard, lower, other, ok)
+	}
+	if _, _, _, _, ok := parseRAMLowStop("12-20 11:56:52 basalt: warning: RAM low: 2047 MiB free < 2048 MiB guard"); ok {
+		t.Error("plain RAM low warning must not trigger a budget stop")
+	}
+}
+
+func TestHandleServerLineLearnsRAMBudgetOnRAMLowStop(t *testing.T) {
+	dir := t.TempDir()
+	mis := mistralModel(dir)
+	app, tmp := fitTestApp(t, mis)
+	app.stateFile = filepath.Join(tmp, "manager_state.json")
+	cmd := &exec.Cmd{}
+	app.serverCmd = cmd
+	app.activeFit = []activeFitModel{{FileName: mis.FileName, Arch: "mistral5", Alias: mis.Alias}}
+	app.fitRestarts = fitMaxAutoRestarts // no restart in the test
+
+	// Engine reports 45.32 GiB of experts in RAM at startup
+	app.handleServerLine(cmd, "12-20 11:44:45 basalt mistral5: weights: 4.28 GiB on the card, experts (MXFP4) 3.25 GiB on the cards (36 of 512 a layer), 45.32 GiB in RAM, embedding 1.50 GiB in RAM; context 262144")
+	// Both [server] and basalt: emit the same stop; only the first must act
+	app.handleServerLine(cmd, "[server] error: engine reported RAM low (2029 MiB free < 2048 MiB guard): request stopped; lower --resident-budget-gib")
+	app.handleServerLine(cmd, "12-20 11:56:23 basalt: error: RAM low (2029 MiB free < 2048 MiB guard): request stopped; lower --resident-budget-gib")
+
+	b, ok := learnedBudgetFor(app.state.FitOverrides, mis.FileName)
+	if !ok || b != 42.8 {
+		t.Fatalf("expected learned budget 42.8 GiB, got %v (ok=%v)", b, ok)
+	}
+
+	// Lowered learned budget must override even a larger explicit form budget
+	cfg, err := app.buildConfigMap(ServerConfigForm{
+		SelectedModelPaths: []string{mis.Path}, GPU: "0", ResidentBudgetGiB: "45",
+	}, filepath.Join(tmp, "c.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := cfg["models"].([]map[string]interface{})[0]
+	if e["resident-budget-gib"] != 42.8 {
+		t.Errorf("lowered learned budget must override larger form value, got %v", e["resident-budget-gib"])
+	}
+}
+
+func TestHandleServerLineOtherProgramsDoesNotShrinkBudget(t *testing.T) {
+	dir := t.TempDir()
+	mis := mistralModel(dir)
+	app, tmp := fitTestApp(t, mis)
+	app.stateFile = filepath.Join(tmp, "manager_state.json")
+	cmd := &exec.Cmd{}
+	app.serverCmd = cmd
+	app.activeFit = []activeFitModel{{FileName: mis.FileName, Arch: "mistral5", Alias: mis.Alias, ObservedRAMGiB: 45.32}}
+	app.fitRestarts = fitMaxAutoRestarts
+
+	app.handleServerLine(cmd, "12-15 23:10:19 basalt: error: RAM low (1184 MiB free < 2560 MiB guard): request stopped; other programs took 5768 MiB since the engine was ready")
+	if b, ok := learnedBudgetFor(app.state.FitOverrides, mis.FileName); ok {
+		t.Errorf("other-programs RAM low must not store a lowered budget, got %v", b)
+	}
+	if !app.otherRAMWarned {
+		t.Error("expected otherRAMWarned to be set")
+	}
+}

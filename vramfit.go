@@ -30,19 +30,28 @@ import (
 
 const (
 	fitRAMHeadroomGiB  = 0.5 // stay below the engine's own free-RAM estimate
+	fitRAMLowMarginGiB = 2.5 // cushion above the RAM guard after a runtime RAM-low stop
+	fitRAMMinBudgetGiB = 4.0 // do not auto-shrink the RAM expert budget below this
 	fitMaxAutoRestarts = 2   // per user-initiated start
 )
 
 var (
-	reBudgetRoom = regexp.MustCompile(`(?i)--resident-budget-gib \S+ exceeds available-room estimate \S+ \(([\d.]+) GiB available, ([\d.]+) GiB reserve`)
+	reBudgetRoom         = regexp.MustCompile(`(?i)--resident-budget-gib \S+ exceeds available-room estimate \S+ \(([\d.]+) GiB available, ([\d.]+) GiB reserve`)
+	reRAMLowBudgetStop   = regexp.MustCompile(`(?i)RAM (?:low|critical) \((\d+) MiB free < (\d+) MiB (?:guard|hard floor)\): request stopped; lower --resident-budget-gib`)
+	reRAMLowOtherStop    = regexp.MustCompile(`(?i)RAM (?:low|critical) \((\d+) MiB free < (\d+) MiB (?:guard|hard floor)\): request stopped; other programs took (\d+) MiB`)
+	reObservedRAMMistral = regexp.MustCompile(`(?i)experts\s+\([^)]+\)[^;]*,\s*([\d.]+)\s*GiB in RAM`)
+	reObservedRAMTier    = regexp.MustCompile(`(?i)RAM expert tier\s+([\d.]+)\s*GiB`)
+	reObservedRAMResMode = regexp.MustCompile(`(?i)resident RAM mode:\s*([\d.]+)\s*GiB of experts in RAM`)
+	reObservedRAMAuto    = regexp.MustCompile(`(?i)\bram-experts=([\d.]+)GiB\b`)
 )
 
 // activeFitModel is a model the running server was started with.
 type activeFitModel struct {
-	FileName  string
-	Arch      string
-	Alias     string
-	BudgetGiB float64 // resident-budget-gib it started with (0 = auto)
+	FileName       string
+	Arch           string
+	Alias          string
+	BudgetGiB      float64 // resident-budget-gib it started with (0 = auto)
+	ObservedRAMGiB float64 // observed GiB of experts in RAM from startup log or /api/state/stream
 }
 
 func toInt(v interface{}) (int, bool) {
@@ -172,6 +181,74 @@ func isNarrowPromptWarning(line string) bool {
 	return strings.Contains(strings.ToLower(line), "no room for prompt buffers and staging")
 }
 
+// parseObservedRAMExpertsGiB reads the engine's actual RAM expert footprint from
+// startup lines across architectures (mistral5, deepseek41/hy4/ernie55, qwen4/flash-next).
+func parseObservedRAMExpertsGiB(line string) (float64, bool) {
+	for _, re := range []*regexp.Regexp{reObservedRAMMistral, reObservedRAMTier, reObservedRAMResMode, reObservedRAMAuto} {
+		if m := re.FindStringSubmatch(line); len(m) > 1 {
+			if v, err := strconv.ParseFloat(m[1], 64); err == nil && v > 0 {
+				return v, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// parseRAMLowStop recognises a runtime RAM-guard stop line and distinguishes
+// between the engine's own RAM growth (lower --resident-budget-gib) and other
+// programs taking host memory.
+func parseRAMLowStop(line string) (freeMiB, guardMiB int, lowerBudget bool, otherMiB int, ok bool) {
+	if m := reRAMLowBudgetStop.FindStringSubmatch(line); len(m) > 2 {
+		f, e1 := strconv.Atoi(m[1])
+		g, e2 := strconv.Atoi(m[2])
+		if e1 == nil && e2 == nil && g > 0 {
+			return f, g, true, 0, true
+		}
+	}
+	if m := reRAMLowOtherStop.FindStringSubmatch(line); len(m) > 3 {
+		f, e1 := strconv.Atoi(m[1])
+		g, e2 := strconv.Atoi(m[2])
+		o, e3 := strconv.Atoi(m[3])
+		if e1 == nil && e2 == nil && e3 == nil && g > 0 {
+			return f, g, false, o, true
+		}
+	}
+	return 0, 0, false, 0, false
+}
+
+// suggestedRAMBudgetGiB lowers the effective RAM expert footprint by the guard
+// shortfall plus fitRAMLowMarginGiB so free RAM settles comfortably above the guard.
+func suggestedRAMBudgetGiB(currentBudgetGiB, observedRAMGiB float64, freeMiB, guardMiB int) (float64, bool) {
+	base := currentBudgetGiB
+	if observedRAMGiB > 0 && (base <= 0 || observedRAMGiB < base) {
+		base = observedRAMGiB
+	}
+	if base <= 0 {
+		return 0, false
+	}
+	deficitGiB := 0.0
+	if guardMiB > freeMiB {
+		deficitGiB = float64(guardMiB-freeMiB) / 1024.0
+	}
+	next := round1(base - deficitGiB - fitRAMLowMarginGiB)
+	if next < fitRAMMinBudgetGiB || next >= base {
+		return 0, false
+	}
+	return next, true
+}
+
+// noteObservedRAMExpertsGiB records the live RAM expert footprint from /api/state/stream.
+func (a *App) noteObservedRAMExpertsGiB(gib float64) {
+	if gib <= 0 {
+		return
+	}
+	a.fitMu.Lock()
+	if len(a.activeFit) == 1 {
+		a.activeFit[0].ObservedRAMGiB = gib
+	}
+	a.fitMu.Unlock()
+}
+
 // pickShortModel chooses which active model a shortfall line is about.
 func pickShortModel(line string, active []activeFitModel) (activeFitModel, bool) {
 	low := strings.ToLower(line)
@@ -235,20 +312,77 @@ func (a *App) handleServerLine(cmd *exec.Cmd, line string) {
 		return // a line from a server process that was already replaced
 	}
 
+	// Track how much RAM the engine actually placed experts into, so a later
+	// runtime RAM-low stop knows what figure to step down from even under auto.
+	if obsGiB, ok := parseObservedRAMExpertsGiB(line); ok {
+		a.fitMu.Lock()
+		if mdl, found := pickShortModel(line, a.activeFit); found {
+			for i := range a.activeFit {
+				if a.activeFit[i].FileName == mdl.FileName {
+					a.activeFit[i].ObservedRAMGiB = obsGiB
+					break
+				}
+			}
+		}
+		a.fitMu.Unlock()
+	}
+
 	// A learned budget above what this machine has free now: take the engine's figure.
 	if m := reBudgetRoom.FindStringSubmatch(line); len(m) > 2 {
 		avail, _ := strconv.ParseFloat(m[1], 64)
 		over, _ := strconv.ParseFloat(m[2], 64)
 		a.fitMu.Lock()
-		active := a.activeFit
+		mdl, found := pickShortModel(line, a.activeFit)
+		act := found && !a.fitHandled && avail-over > 1
+		if act {
+			a.fitHandled = true
+		}
 		a.fitMu.Unlock()
-		if mdl, ok := pickShortModel(line, active); ok && avail-over > 1 {
+		if act {
 			b := round1(avail - over - fitRAMHeadroomGiB)
 			a.storeLearned(mdl.FileName, "resident-budget-gib", b)
 			a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: RAM budget for %s lowered to %.1f GiB (free right now: %.1f GiB).", "[manager] Hardware-Anpassung: RAM-Budget für %s auf %.1f GiB gesenkt (gerade frei: %.1f GiB)."), mdl.Alias, b, avail), "warn")
 			a.scheduleFitRestart()
 		}
 		return
+	}
+
+	// Runtime RAM guard stopped a request. If the engine itself grew past the
+	// guard, lower its RAM expert budget and restart with headroom; if other
+	// programs took the RAM, only warn once without shrinking the model's budget.
+	if freeMiB, guardMiB, lowerBudget, otherMiB, ok := parseRAMLowStop(line); ok {
+		if lowerBudget {
+			a.fitMu.Lock()
+			mdl, found := pickShortModel(line, a.activeFit)
+			act := found && !a.fitHandled
+			if act {
+				a.fitHandled = true
+			}
+			a.fitMu.Unlock()
+			if !act {
+				return
+			}
+			if b, ok := suggestedRAMBudgetGiB(mdl.BudgetGiB, mdl.ObservedRAMGiB, freeMiB, guardMiB); ok {
+				a.storeLearned(mdl.FileName, "resident-budget-gib", b)
+				a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: RAM fell below the guard (%d MiB free < %d MiB). RAM expert budget for %s lowered to %.1f GiB and saved to leave headroom.", "[manager] Hardware-Anpassung: Freier RAM fiel unter das Limit (%d MiB frei < %d MiB). RAM-Experten-Budget für %s auf %.1f GiB gesenkt und gespeichert, damit Puffer bleibt."), freeMiB, guardMiB, mdl.Alias, b), "warn")
+				a.scheduleFitRestart()
+			} else {
+				a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: RAM fell below the guard for %s (%d MiB free < %d MiB). Lower --resident-budget-gib by hand or close background programs.", "[manager] Hardware-Anpassung: Freier RAM fiel für %s unter das Limit (%d MiB frei < %d MiB). Bitte --resident-budget-gib manuell senken oder Hintergrundprogramme schließen."), mdl.Alias, freeMiB, guardMiB), "err")
+			}
+			return
+		}
+		if otherMiB > 0 {
+			a.fitMu.Lock()
+			tell := !a.otherRAMWarned
+			if tell {
+				a.otherRAMWarned = true
+			}
+			a.fitMu.Unlock()
+			if tell {
+				a.emitLog(fmt.Sprintf(tr("[manager] Request stopped by the RAM guard (%d MiB free < %d MiB): other programs took about %d MiB since start. Close background apps or lower the RAM expert budget.", "[manager] Anfrage vom RAM-Schutz beendet (%d MiB frei < %d MiB): Andere Programme haben seit dem Start etwa %d MiB belegt. Hintergrundprogramme schließen oder das RAM-Experten-Budget senken."), freeMiB, guardMiB, otherMiB), "warn")
+			}
+			return
+		}
 	}
 
 	// A KV floor the card cannot hold: remember the engine's limit and start without it.

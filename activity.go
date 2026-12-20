@@ -19,10 +19,11 @@ type EngineActivity struct {
 	Routed       []float64 `json:"routed,omitempty"`
 	Tier         []int     `json:"tier,omitempty"` // home of each group: 0 VRAM, 1 another card, 2 RAM, 3 SSD
 	// Where the model's experts are held; all zero when the engine does not say.
-	InVRAM     int     `json:"inVram"`
-	InRAM      int     `json:"inRam"`
-	OnSSD      int     `json:"onSsd"`
-	DiskReadMB float64 `json:"diskReadMb"`
+	InVRAM        int     `json:"inVram"`
+	InRAM         int     `json:"inRam"`
+	OnSSD         int     `json:"onSsd"`
+	RAMExpertsMiB int     `json:"ramExpertsMib,omitempty"`
+	DiskReadMB    float64 `json:"diskReadMb"`
 }
 
 // parseActivity reads one line of the engine page's event stream.
@@ -44,9 +45,10 @@ func parseActivity(line []byte) (EngineActivity, bool) {
 			Tier   []int     `json:"tier"`
 		} `json:"experts_map"`
 		Engine struct {
-			Slots int `json:"expert_slots"`
-			Total int `json:"expert_total"`
-			Spill *struct {
+			Slots         int `json:"expert_slots"`
+			Total         int `json:"expert_total"`
+			RAMExpertsMiB int `json:"ram_experts_mib"`
+			Spill         *struct {
 				Experts int `json:"experts"`
 			} `json:"spill"`
 		} `json:"engine"`
@@ -71,6 +73,9 @@ func parseActivity(line []byte) (EngineActivity, bool) {
 		}
 		act.InRAM = e.Total - act.InVRAM - act.OnSSD
 	}
+	if msg.Engine.RAMExpertsMiB > 0 {
+		act.RAMExpertsMiB = msg.Engine.RAMExpertsMiB
+	}
 	return act, true
 }
 
@@ -84,7 +89,12 @@ func (a *App) followActivity() {
 		case <-time.After(2 * time.Second):
 		}
 		if a.engineUp.Load() {
-			a.readActivity(func(act EngineActivity) { a.emitEvent("engine:activity", act) })
+			a.readActivity(func(act EngineActivity) {
+				if act.RAMExpertsMiB > 0 {
+					a.noteObservedRAMExpertsGiB(float64(act.RAMExpertsMiB) / 1024.0)
+				}
+				a.emitEvent("engine:activity", act)
+			})
 		}
 	}
 }
