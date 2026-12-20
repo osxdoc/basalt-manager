@@ -1,0 +1,88 @@
+name: Build Basalt Manager
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Windows x64
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Run tests and vet
+        run: |
+          go test -v ./...
+          go vet .
+
+      - name: Install Wails CLI
+        run: |
+          $wailsVer = (go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2).Trim()
+          Write-Host "Installing wails@$wailsVer"
+          go install "github.com/wailsapp/wails/v2/cmd/wails@$wailsVer"
+          $goBin = Join-Path (go env GOPATH).Trim() "bin"
+          Add-Content -Path $env:GITHUB_PATH -Value $goBin
+
+      - name: Build Basalt-Manager.exe
+        run: wails build -trimpath
+
+      - name: Generate SHA-256 checksum
+        run: |
+          $exe = "build/bin/Basalt-Manager.exe"
+          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Basalt-Manager.exe" | Out-File -FilePath "build/bin/SHA256SUMS.txt" -Encoding ascii
+          Get-Content "build/bin/SHA256SUMS.txt"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Basalt-Manager-windows-x64
+          path: |
+            build/bin/Basalt-Manager.exe
+            build/bin/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag build/bin/Basalt-Manager.exe build/bin/SHA256SUMS.txt --clobber
+          } else {
+            gh release create $tag build/bin/Basalt-Manager.exe build/bin/SHA256SUMS.txt `
+              --title "Basalt Manager $tag" `
+              --generate-notes
+          }
