@@ -88,8 +88,15 @@ func effectiveContext(m LocalModel, form ServerConfigForm) int {
 
 func kvTypeFor(m LocalModel, form ServerConfigForm) string {
 	kv := form.KV
-	if ov, ok := lookupOverride(form, m); ok && strings.TrimSpace(ov.KV) != "" {
-		kv = strings.TrimSpace(ov.KV)
+	preferCompact := form.Preset == "light"
+	if ov, ok := lookupOverride(form, m); ok {
+		if strings.TrimSpace(ov.KV) != "" {
+			kv = strings.TrimSpace(ov.KV)
+		}
+		if ov.SpeedMode == "fast" || ov.SpeedMode == "max" {
+			preferCompact = true
+		}
 	}
-	return m.BestKV(kv, form.Preset == "light")
+	res, _ := m.BestKVForContext(kv, preferCompact, effectiveContext(m, form))
+	return res
 }

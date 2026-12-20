@@ -66,3 +66,74 @@ func TestExplainFailure(t *testing.T) {
 		t.Errorf("generic: %+v", f)
 	}
 }
+
+func TestPoolWorkerCandidates(t *testing.T) {
+	if got := poolWorkerCandidates(4); !reflect.DeepEqual(got, []int{0}) {
+		t.Errorf("4 cores: %v", got)
+	}
+	if got := poolWorkerCandidates(8); !reflect.DeepEqual(got, []int{0, 6, 4, 8}) {
+		t.Errorf("8 cores: %v", got)
+	}
+	if got := poolWorkerCandidates(16); !reflect.DeepEqual(got, []int{0, 12, 8, 14}) {
+		t.Errorf("16 cores: %v", got)
+	}
+}
+
+func TestPickBestTPSAndConfirm(t *testing.T) {
+	if got := pickBestTPS([]float64{100, 104, 99}); got != 0 {
+		t.Errorf("within 5%% noise should keep baseline 0, got %d", got)
+	}
+	if got := pickBestTPS([]float64{100, 108, 112}); got != 2 {
+		t.Errorf("expected clear winner 2, got %d", got)
+	}
+	if !confirmsTPSWin(100, 106) || confirmsTPSWin(100, 103) || confirmsTPSWin(0, 100) {
+		t.Error("confirmsTPSWin threshold mismatch")
+	}
+}
+
+func TestParseBenchJSON(t *testing.T) {
+	sample := []byte(`some log line before json
+{
+  "results": [
+    {"kind": "conv", "prompt_tokens": 500, "tokens": 200, "decode_ms": 1000, "tok_s": 200.0},
+    {"kind": "struct", "prompt_tokens": 500, "tokens": 600, "decode_ms": 1500, "tok_s": 400.0},
+    {"kind": "prefill", "depth_tokens": 16384, "prompt_tokens": 16384, "prompt_ms": 1000, "engine_tok_s": 16384.0}
+  ]
+}
+`)
+	dec, pref, pts, err := parseBenchJSON(sample)
+	if err != nil {
+		t.Fatalf("parseBenchJSON: %v", err)
+	}
+	// Weighted decode: (200+600) / (1.0+1.5) = 320.0 tok/s
+	if dec != 320.0 || pref != 16384.0 || len(pts) != 3 {
+		t.Errorf("got dec=%.1f pref=%.1f pts=%d", dec, pref, len(pts))
+	}
+}
+
+func TestResetModelTuning(t *testing.T) {
+	tmp := t.TempDir()
+	a := &App{
+		stateFile: tmp + "/state.json",
+		state: AppState{
+			FitOverrides:   map[string]map[string]interface{}{"a.basalt": {"pool-workers": 6, "expert-cache": 1000}, "b.basalt": {"pool-workers": 4}},
+			ProbeOverrides: map[string]map[string]interface{}{"a.basalt": {"pool-workers": 4}},
+			Measurements:   map[string]Measurement{"a.basalt": {Mode: "quick"}},
+		},
+	}
+	if err := a.ResetModelTuning("a.basalt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.state.FitOverrides["a.basalt"]; ok {
+		t.Error("fit override for a.basalt not cleared")
+	}
+	if _, ok := a.state.ProbeOverrides["a.basalt"]; ok {
+		t.Error("probe override for a.basalt not cleared")
+	}
+	if _, ok := a.state.Measurements["a.basalt"]; ok {
+		t.Error("measurement for a.basalt not cleared")
+	}
+	if _, ok := a.state.FitOverrides["b.basalt"]; !ok {
+		t.Error("b.basalt must remain untouched")
+	}
+}

@@ -2,8 +2,8 @@ import "./style.css";
 import { ADVANCED_SECTIONS, DEFAULT_ADVANCED_FORM, isAdvancedFieldModified } from "./optionsSchema.js";
 import {
   CancelDownload, CancelTune, CheckForUpdates, ChooseBasaltDir, ChooseModelsDir, DownloadModel, GetAutoInfo,
-  GetInitialBundle, OpenExternalURL, OpenModelsDir, PreviewConfig, RunPipRequirements, CheckSetup, SaveFormState,
-  ScanLocalModels, SetMonitorPort, StartBasaltUpdate, StartServer, StartTune, StopServer,
+  GetInitialBundle, OpenExternalURL, OpenModelsDir, PreviewConfig, ResetModelTuning, RunPipRequirements, CheckSetup, SaveFormState,
+  ScanLocalModels, SetMonitorPort, StartBasaltUpdate, StartServer, StartTuneMode, StopServer,
 } from "../wailsjs/go/main/App";
 import { keptLogs, lang, switchLanguage, tr } from "./lang.js";
 import { fieldPaused, fieldReduced, paintField, pauseField, setField, TIERS } from "./field.js";
@@ -116,13 +116,13 @@ function toast(msg) {
   toastTimer = setTimeout(() => { el.hidden = true; }, 4500);
 }
 
-function ask({ title, text = "", list = [], pre = "", ok = "OK", cancel = tr("Cancel", "Abbrechen") }) {
+function ask({ title, text = "", list = [], pre = "", ok = "OK", alt = "", cancel = tr("Cancel", "Abbrechen") }) {
   const d = $("#dialog");
   d.innerHTML = `<h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ""}${list.length ? `<ul>${list.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}${pre ? `<pre>${esc(pre)}</pre>` : ""}
-    <div class="actions">${cancel ? `<button class="btn" value="no">${esc(cancel)}</button>` : ""}<button class="btn primary" value="yes">${esc(ok)}</button></div>`;
+    <div class="actions">${cancel ? `<button class="btn" value="no">${esc(cancel)}</button>` : ""}${alt ? `<button class="btn outline" value="alt">${esc(alt)}</button>` : ""}<button class="btn primary" value="yes">${esc(ok)}</button></div>`;
   return new Promise((resolve) => {
     d.onclick = (e) => { const b = e.target.closest("button"); if (b) d.close(b.value); };
-    d.onclose = () => resolve(d.returnValue === "yes");
+    d.onclose = () => resolve(alt ? d.returnValue : d.returnValue === "yes");
     d.returnValue = "";
     d.showModal();
   });
@@ -195,7 +195,10 @@ function phaseOf(m) {
 const STEPS = [tr("loading the model", "Modell wird geladen"), tr("short text", "kurzer Text"), tr("long text", "langer Text"), tr("very long text", "sehr langer Text")];
 
 function statusText(m, phase, info) {
-  if (phase === "testing") return tr(`Test run: ${STEPS[state.tune.phase] || STEPS[0]}. No model can be used until it is done.`, `Testlauf: ${STEPS[state.tune.phase] || STEPS[0]}. Solange ist kein Modell nutzbar.`);
+  if (phase === "testing") {
+    const step = state.tune.stepLabel || STEPS[state.tune.phase] || STEPS[0];
+    return tr(`Test run: ${step}. No model can be used until it is done.`, `Testlauf: ${step}. Solange ist kein Modell nutzbar.`);
+  }
   if (phase === "stopping") return tr("Stopping …", "Wird beendet …");
   if (phase === "loading") {
     const p = state.server.loadPercent;
@@ -208,7 +211,7 @@ function statusText(m, phase, info) {
   const pts = info?.measurement?.points || [];
   if (pts.length) {
     const first = pts[0], last = pts[pts.length - 1];
-    const read = last.promptTokens > 20000 ? tr(` It reads a text of ${num(last.promptTokens)} tokens in ${readTime(last)}.`, ` Einen Text mit ${num(last.promptTokens)} Token liest es in ${readTime(last)}.`) : "";
+    const read = last.promptTokens > 20000 && last.readTps > 0 ? tr(` It reads a text of ${num(last.promptTokens)} tokens in ${readTime(last)}.`, ` Einen Text mit ${num(last.promptTokens)} Token liest es in ${readTime(last)}.`) : "";
     return tr(`Writes about ${num(first.writeTps)} tokens per second on your PC.${read}`, `Schreibt auf deinem PC rund ${num(first.writeTps)} Token pro Sekunde.${read}`);
   }
   if (info?.largerThanRam) return tr("Larger than your system memory. It reads a lot from the SSD and therefore answers more slowly.", "Größer als dein Arbeitsspeicher. Es liest viel von der SSD und antwortet deshalb langsamer.");
@@ -334,13 +337,22 @@ function contextOptions(info) {
   return steps.sort((a, b) => a - b).map((v) => [v, v >= 1048576 ? "1M" : `${Math.round(v / 1024)}K`]);
 }
 
+function speedOptions(info) {
+  const opts = [
+    ["balanced", tr("Balanced", "Ausgewogen")],
+    ["fast", tr("Fast", "Schnell")],
+  ];
+  if (info.canMaxSpeedMode) opts.push(["max", tr("Maximum", "Maximum")]);
+  return opts;
+}
+
 function autoPanelHTML(m, phase, info) {
   const testing = phase === "testing", t = state.tune;
   const ms = info.measurement;
   let title = tr("Set up automatically", "Automatisch eingestellt");
   let text = tr("Worked out for your hardware. A test run finds out whether it can go faster.", "Für deine Hardware berechnet. Ein Testlauf findet heraus, ob es noch schneller geht.");
   if (testing) {
-    title = t.variants > 1 ? tr(`Test run, setting ${t.variant} of ${t.variants}`, `Testlauf, Einstellung ${t.variant} von ${t.variants}`) : tr("Test run", "Testlauf");
+    title = t.variants > 1 ? tr(`Test run, step ${t.variant} of ${t.variants}`, `Testlauf, Schritt ${t.variant} von ${t.variants}`) : tr("Test run", "Testlauf");
     text = t.variants > 1 ? tr("The manager tries several settings and keeps the fastest.", "Der Manager probiert mehrere Einstellungen aus und behält die schnellste.") : tr("The manager measures how fast the model reads and writes.", "Der Manager misst, wie schnell das Modell liest und schreibt.");
   } else if (info.error) {
     text = info.error;
@@ -353,16 +365,26 @@ function autoPanelHTML(m, phase, info) {
   } else if (ms) {
     text = tr("Matched to your hardware and measured on your PC.", "Passend zu deiner Hardware und auf deinem PC gemessen.");
   }
+  const warnHTML = !testing && info.warnings?.length
+    ? `<p class="warn-note">${esc(info.warnings[0])}${info.warnings.length > 1 ? ` (+${info.warnings.length - 1})` : ""}</p>`
+    : "";
   const busy = phase === "loading" || phase === "stopping" || (state.tune?.active && !testing);
-  return `<section class="panel"><h2>${esc(title)}</h2><p aria-live="polite">${esc(text)}</p>
+  return `<section class="panel"><h2>${esc(title)}</h2><p aria-live="polite">${esc(text)}</p>${warnHTML}
     <div class="actions"><button class="link strong" data-act="tune" ${busy ? "disabled" : ""}>${testing ? tr("Cancel test run", "Testlauf abbrechen") : ms ? tr("Test again", "Neu testen") : tr("Start test run", "Testlauf starten")}</button>
-    <button class="link" data-act="details">Details</button></div></section>`;
+    <button class="link" data-act="details">Details</button>${info.canLearnProfile ? `<button class="link" data-act="toggleLearnProfile" ${busy ? "disabled" : ""}>${info.learnProfile ? tr("Expert profile: on", "Experten-Profil: an") : tr("Expert profile: off", "Experten-Profil: aus")}</button>` : ""}${!testing && info.warnings?.length ? `<button class="link strong" data-act="fixWarnings" ${busy ? "disabled" : ""}>${tr("Clear bottlenecks", "Bremsen entfernen")}</button>` : ""}</div></section>`;
 }
 
 function variantText(v) {
+  if (v.param && v.param !== "expert-cache") {
+    const name = v.label || `${v.param} ${v.value || ""}`.trim();
+    if (v.error) return tr(`${name}: did not run`, `${name}: lief nicht`);
+    const unit = v.param === "prefill-cpu-share" ? tr("reads", "liest") : tr("writes", "schreibt");
+    return `${name}: ${unit} ${num(v.scoreTps || 0)} ${tr("tokens/s", "Token/s")}`;
+  }
   const name = v.expertCache ? tr(`Test run with at most ${num(v.expertCache)} experts on the card`, `Testlauf mit höchstens ${num(v.expertCache)} Experten auf der Karte`) : tr("Test run with the default split", "Testlauf mit Standard-Aufteilung");
   if (v.error) return tr(`${name}: did not run`, `${name}: lief nicht`);
-  const last = v.points[v.points.length - 1];
+  const last = v.points?.[v.points.length - 1];
+  if (!last) return name;
   return tr(`${name}: reads ${num(last.readTps)} and writes ${num(last.writeTps)} tokens per second with a text of ${num(last.promptTokens)} tokens`, `${name}: liest ${num(last.readTps)} und schreibt ${num(last.writeTps)} Token pro Sekunde bei ${num(last.promptTokens)} Token Text`);
 }
 
@@ -410,9 +432,10 @@ function modelHTML() {
       ${state.lanAddress ? `<div class="row"><span>${tr("Home network", "Im Heimnetz")}</span><span class="mono">${esc(state.lanAddress)}</span><button class="btn" data-act="copyLan">${state.copied === "lan" ? tr("Copied", "Kopiert") : tr("Copy", "Kopieren")}</button></div>` : ""}</section>` : ""}
     <section class="choices" aria-label="${tr("Access", "Zugriff")}">${accessHTML(busy || phase === "stopping")}</section>
     ${info && !info.maxContext ? `<p class="lede">${esc(info.error)}</p>` : info ? `<section class="choices" aria-label="${tr("Settings for this model", "Einstellungen für dieses Modell")}">
-      ${choiceHTML("maxContext", tr("Context", "Kontext"), contextOptions(info), info.maxContext, busy)}
-      ${info.canMultiSlot ? choiceHTML("slots", tr("Parallel conversations", "Gespräche gleichzeitig"), [...new Set([1, 2, 4, info.slots])].sort((a, b) => a - b).map((v) => [v, v]), info.slots, busy) : ""}
+      ${choiceHTML("maxContext", tr("Context", "Kontext"), contextOptions(info), info.maxContext, busy, info.contextHint || "")}
+      ${info.canMultiSlot ? choiceHTML("slots", tr("Parallel conversations", "Gespräche gleichzeitig"), [...new Set([1, 2, 4, info.slots])].sort((a, b) => a - b).map((v) => [v, v]), info.slots, busy, info.slotsHint || "") : ""}
       ${info.canVision ? choiceHTML("vision", tr("Understand pictures", "Bilder verstehen"), [["off", tr("Off", "Aus")], ["dynamic", tr("On", "An")]], info.vision ? "dynamic" : "off", busy) : ""}
+      ${info.canSpeedMode ? choiceHTML("speedMode", tr("Speed", "Tempo"), speedOptions(info), info.speedMode || "balanced", busy, info.speedHint || "") : ""}
       ${phase === "running" && state.dirty ? `<div class="restart"><span>${tr("Takes effect after a restart.", "Gilt erst nach einem Neustart.")}</span><button class="btn primary" data-act="restart">${tr("Restart", "Neu starten")}</button></div>` : ""}
     </section>${autoPanelHTML(m, phase, info)}` : ""}
   </div>
@@ -620,7 +643,15 @@ async function stopModel() {
 
 async function setChoice(m, changes) {
   const info = state.auto[m.path];
-  const cur = { maxContext: info.maxContext, slots: info.slots, vision: info.vision ? "dynamic" : "off", ...overrideOf(m), ...changes };
+  const cur = {
+    maxContext: info.maxContext,
+    slots: info.slots,
+    vision: info.vision ? "dynamic" : "off",
+    speedMode: info.speedMode || "balanced",
+    learnProfile: Boolean(info.learnProfile),
+    ...overrideOf(m),
+    ...changes,
+  };
   state.form.modelOverrides = { ...state.form.modelOverrides, [m.fileName]: cur };
   if (phaseOf(m) === "running") state.dirty = true;
   if (state.tuneDone === m.fileName) state.tuneDone = "";
@@ -660,7 +691,25 @@ const actions = {
     }
     if (key === "lang") return raw === lang ? undefined : switchLanguage(raw, state.logs);
     const m = modelAt(state.selected);
-    await setChoice(m, { [key]: key === "vision" ? raw : Number(raw) });
+    const val = key === "vision" || key === "speedMode" ? raw : Number(raw);
+    await setChoice(m, { [key]: val });
+  },
+  async toggleLearnProfile() {
+    const m = modelAt(state.selected), info = state.auto[m.path];
+    if (!m || !info) return;
+    await setChoice(m, { learnProfile: !info.learnProfile });
+  },
+  async fixWarnings() {
+    const m = modelAt(state.selected);
+    if (!m) return;
+    state.form.spec = "";
+    state.form.residentBudgetGib = "";
+    state.form.kvPool = "";
+    await ResetModelTuning(m.fileName);
+    if (state.server.running) state.dirty = true;
+    await saveForm();
+    await refreshAuto(m.path);
+    toast(tr("Cleared old bottleneck settings for this model.", "Bremsende Alt-Einstellungen wurden entfernt."));
   },
   async fixPort() {
     state.form.port = state.failure.port;
@@ -678,29 +727,48 @@ const actions = {
     const m = modelAt(state.selected);
     if (phaseOf(m) === "testing") return CancelTune();
     const other = state.server.running;
-    const ok = await ask({
+    const choice = await ask({
       title: tr("Start a test run?", "Testlauf starten?"),
-      text: tr(`The manager loads ${displayName(m)} several times, reads short and very long texts, and only switches to another setting if it is faster in a second check too. Depending on the model this takes from a few minutes to more than half an hour.${other ? "\n\nThe running model is stopped for this." : ""}`, `Der Manager lädt ${displayName(m)} mehrmals, liest dabei kurze und sehr lange Texte und übernimmt eine andere Einstellung nur, wenn sie auch in einer Gegenprobe schneller ist. Das kann je nach Modell einige Minuten bis über eine halbe Stunde dauern.${other ? "\n\nDas laufende Modell wird dafür beendet." : ""}`),
-      ok: tr("Start test run", "Testlauf starten"),
+      text: tr(`Quick tuning (~2–4 min) benchmarks CPU threads, prompt CPU share and adaptive swaps on real fixtures.\n\nLong-text test checks very long prompts and VRAM expert split (takes longer).${other ? "\n\nThe running model is stopped for this." : ""}`, `Schnell-Optimierung (~2–4 Min.) misst CPU-Threads, Prefill-Anteil und Adaptive Swaps auf echten Benchmarks.\n\nLangtext-Test prüft sehr lange Texte und die VRAM-Experten-Aufteilung (dauert länger).${other ? "\n\nDas laufende Modell wird dafür beendet." : ""}`),
+      ok: tr("Quick tuning", "Schnell-Optimierung"),
+      alt: tr("Long-text test", "Langtext-Test"),
     });
-    if (!ok) return;
+    if (choice !== "yes" && choice !== "alt") return;
+    const mode = choice === "alt" ? "full" : "quick";
     state.failure = null;
     state.tuneDone = "";
-    state.tune = { active: true, fileName: m.fileName, variant: 1, variants: 1, phase: 0 };
+    state.tune = { active: true, fileName: m.fileName, mode, variant: 1, variants: 1, phase: 0, stepLabel: "" };
     state.running = "";
     render();
     try {
-      await StartTune(formFor(m.path));
+      await StartTuneMode(formFor(m.path), mode);
     } catch (err) {
       state.tune = null;
       toast(String(err));
       render();
     }
   },
-  details() {
+  async details() {
+    const m = modelAt(state.selected);
     const info = state.auto[state.selected];
-    const lines = [...info.items, ...(info.measurement?.variants || []).map(variantText)];
-    ask({ title: tr("How this model is set up", "So ist das Modell eingestellt"), list: lines, ok: tr("Close", "Schließen"), cancel: "" });
+    const lines = [
+      ...(info.warnings || []).map((w) => tr(`Warning: ${w}`, `Hinweis: ${w}`)),
+      ...info.items,
+      ...(info.measurement?.variants || []).map(variantText),
+    ];
+    const res = await ask({
+      title: tr("How this model is set up", "So ist das Modell eingestellt"),
+      list: lines,
+      ok: tr("Close", "Schließen"),
+      alt: info.hasLearned ? tr("Reset learned values", "Gelernte Werte zurücksetzen") : "",
+      cancel: "",
+    });
+    if (res === "alt" && m) {
+      await ResetModelTuning(m.fileName);
+      if (state.server.running) state.dirty = true;
+      await refreshAuto(m.path);
+      toast(tr("Learned values reset.", "Gelernte Werte zurückgesetzt."));
+    }
   },
   pauseField() { pauseField(!fieldPaused()); render(); },
   log() { state.logOpen = !state.logOpen; render(); $("#log-box").scrollTop = 1e9; },

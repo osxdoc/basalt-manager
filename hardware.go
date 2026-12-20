@@ -7,9 +7,11 @@ import (
 	"math"
 	"net/http"
 	"os/exec"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -30,9 +32,44 @@ type memoryStatusEx struct {
 }
 
 var (
-	kernel32             = syscall.NewLazyDLL("kernel32.dll")
-	globalMemoryStatusEx = kernel32.NewProc("GlobalMemoryStatusEx")
+	kernel32                         = syscall.NewLazyDLL("kernel32.dll")
+	globalMemoryStatusEx             = kernel32.NewProc("GlobalMemoryStatusEx")
+	getLogicalProcessorInformationEx = kernel32.NewProc("GetLogicalProcessorInformationEx")
+	cpuInfoOnce                      sync.Once
+	cachedCPUCores                   int
+	cachedCPULogical                 int
 )
+
+// getCPUCounts returns physical cores and logical processors on Windows via
+// GetLogicalProcessorInformationEx(RelationProcessorCore=0), cached once.
+func getCPUCounts() (physical, logical int) {
+	cpuInfoOnce.Do(func() {
+		cachedCPULogical = runtime.NumCPU()
+		cachedCPUCores = cachedCPULogical
+		const relationProcessorCore = 0
+		var need uint32
+		r, _, _ := getLogicalProcessorInformationEx.Call(relationProcessorCore, 0, uintptr(unsafe.Pointer(&need)))
+		if r == 0 && need > 0 && need < 1<<20 {
+			buf := make([]byte, need)
+			r, _, _ = getLogicalProcessorInformationEx.Call(relationProcessorCore, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&need)))
+			if r != 0 {
+				cores := 0
+				for off := uint32(0); off+8 <= need; {
+					size := *(*uint32)(unsafe.Pointer(&buf[off+4]))
+					if size < 8 || off+size > need {
+						break
+					}
+					cores++
+					off += size
+				}
+				if cores > 0 {
+					cachedCPUCores = cores
+				}
+			}
+		}
+	})
+	return cachedCPUCores, cachedCPULogical
+}
 
 func getSystemRAMGB() (freeGB float64, totalGB float64) {
 	var st memoryStatusEx
@@ -206,12 +243,15 @@ func collectHardwareInfo() HardwareInfo {
 	if usedRAM < 0 {
 		usedRAM = 0
 	}
+	physCores, logCores := getCPUCounts()
 	return HardwareInfo{
 		GPU:        primary,
 		GPUs:       gpus,
 		RAMFreeGB:  freeRAM,
 		RAMTotalGB: totalRAM,
 		RAMUsedGB:  usedRAM,
+		CPUCores:   physCores,
+		CPULogical: logCores,
 	}
 }
 

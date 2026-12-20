@@ -172,6 +172,17 @@ func (a *App) fitFormToHardware(exe string, form ServerConfigForm) ServerConfigF
 		if ec, ok := learnedExpertCacheFor(fit, m.FileName); ok {
 			a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: %s starts with the expert-cache %d learned on this card (at most that many experts on the card).", "[manager] Hardware-Anpassung: %s startet mit dem auf dieser Karte gelernten expert-cache %d (höchstens so viele Experten auf der Karte)."), m.Alias, ec), "info")
 		}
+		if pw, ok := learnedPoolWorkersFor(fit, m.FileName); ok {
+			a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: %s uses %d CPU pool workers found in a test run.", "[manager] Hardware-Anpassung: %s nutzt %d CPU-Pool-Worker aus dem Testlauf."), m.Alias, pw), "info")
+		}
+		if m.Arch == "qwen4exp" {
+			if pcs, ok := learnedPrefillCPUShareFor(fit, m.FileName); ok {
+				a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: %s uses prefill-cpu-share %.2f found in a test run.", "[manager] Hardware-Anpassung: %s nutzt prefill-cpu-share %.2f aus dem Testlauf."), m.Alias, pcs), "info")
+			}
+			if as, ok := learnedAdaptSwapsFor(fit, m.FileName); ok {
+				a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: %s uses adapt-swaps %d found in a test run.", "[manager] Hardware-Anpassung: %s nutzt adapt-swaps %d aus dem Testlauf."), m.Alias, as), "info")
+			}
+		}
 		if b, ok := learnedBudgetFor(fit, m.FileName); ok {
 			a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: %s starts with the RAM budget learned on this PC, at least %.1f GiB.", "[manager] Hardware-Anpassung: %s startet mit dem auf diesem Rechner gelernten RAM-Budget von mindestens %.1f GiB."), m.Alias, b), "info")
 		}

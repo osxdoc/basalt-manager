@@ -70,9 +70,12 @@ func parsePlanKVAndMemory(plan map[string]interface{}) ([]string, string, *Model
 		if t, ok := expObj["total"].(float64); ok {
 			summary.TotalExperts = int(t)
 		}
+		if b, ok := expObj["bytes"].(float64); ok && b > 0 {
+			summary.ExpertTotalBytes = int64(b)
+		}
 	}
 	if cards, ok := memObj["cards"].([]interface{}); ok && len(cards) > 0 {
-		var sumExp int
+		var sumExp, sumFull int
 		var sumUsed, sumTotal float64
 		for _, c := range cards {
 			cm, ok := c.(map[string]interface{})
@@ -82,6 +85,9 @@ func parsePlanKVAndMemory(plan map[string]interface{}) ([]string, string, *Model
 			if exp, ok := cm["experts"].(map[string]interface{}); ok {
 				if cnt, ok := exp["count"].(float64); ok {
 					sumExp += int(cnt)
+				}
+				if fl, ok := exp["full"].(float64); ok {
+					sumFull += int(fl)
 				}
 				if sh, ok := exp["share"].(float64); ok && summary.VRAMShare == 0 {
 					summary.VRAMShare = sh
@@ -95,6 +101,7 @@ func parsePlanKVAndMemory(plan map[string]interface{}) ([]string, string, *Model
 			}
 		}
 		summary.VRAMExperts = sumExp
+		summary.VRAMExpertsFull = sumFull
 		if summary.TotalExperts > 0 {
 			summary.VRAMShare = math.Round((float64(sumExp)/float64(summary.TotalExperts))*1000) / 1000
 		}
@@ -107,6 +114,9 @@ func parsePlanKVAndMemory(plan map[string]interface{}) ([]string, string, *Model
 		}
 		if ht, ok := hostObj["total"].(float64); ok {
 			summary.HostTotalGiB = math.Round((ht/(1024*1024*1024))*10) / 10
+		}
+		if ha, ok := hostObj["available"].(float64); ok {
+			summary.HostAvailableGiB = math.Round((ha/(1024*1024*1024))*10) / 10
 		}
 	}
 	if lcObj, ok := memObj["largest_context"].(map[string]interface{}); ok {
@@ -516,7 +526,7 @@ func (a *App) ScanLocalModels() []LocalModel {
 
 			if fileExists(exe) {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				planArgs := []string{"--model", fullPath, "--gpu", "0"}
+				planArgs := []string{"--model", fullPath, "--serve", "--gpu", "0"}
 				if reclaimSpec != "" {
 					planArgs = append(planArgs, "--plan-reclaim-mib", reclaimSpec)
 				}
@@ -604,6 +614,22 @@ func (a *App) ClearProbeOverrides(modelFiles []string) map[string]map[string]int
 		a.emitLog(tr("[probe] Saved probe values for the selected models deleted.", "[probe] Gespeicherte Probe-Werte für ausgewählte Modelle gelöscht."), "warn")
 	}
 	return res
+}
+
+// ResetModelTuning removes all learned fit overrides, legacy probe overrides
+// and stored test run measurements for one model file.
+func (a *App) ResetModelTuning(fileName string) error {
+	keys := []string{fileName, filepath.Base(fileName)}
+	a.mu.Lock()
+	for _, k := range keys {
+		delete(a.state.FitOverrides, k)
+		delete(a.state.ProbeOverrides, k)
+		delete(a.state.Measurements, k)
+	}
+	a.mu.Unlock()
+	a.saveState()
+	a.emitLog(fmt.Sprintf(tr("[manager] Reset learned tuning values for %s.", "[manager] Gelernte Optimierungswerte für %s zurückgesetzt."), filepath.Base(fileName)), "info")
+	return nil
 }
 
 // useBasaltDir switches to another Basalt install. The models folder moves along

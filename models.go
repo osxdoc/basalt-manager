@@ -9,7 +9,7 @@ import (
 
 const (
 	AppTitle          = "Basalt Manager"
-	AppVersion        = "2.8.1"
+	AppVersion        = "2.9.0"
 	GitHubRepo        = "jesdga95/basalt"
 	GitHubLatestAPI   = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
 	GitHubReleasesAPI = "https://api.github.com/repos/" + GitHubRepo + "/releases?per_page=6"
@@ -239,16 +239,19 @@ type ContextLimitInfo struct {
 }
 
 type ModelPlanSummary struct {
-	Verdict        string                      `json:"verdict"`
-	Why            string                      `json:"why,omitempty"`
-	VRAMExperts    int                         `json:"vramExperts"`
-	TotalExperts   int                         `json:"totalExperts"`
-	VRAMShare      float64                     `json:"vramShare"`
-	HostExperts    int                         `json:"hostExperts"`
-	CardUsedMiB    int                         `json:"cardUsedMib"`
-	CardTotalMiB   int                         `json:"cardTotalMib"`
-	HostTotalGiB   float64                     `json:"hostTotalGib"`
-	LargestContext map[string]ContextLimitInfo `json:"largestContext,omitempty"`
+	Verdict          string                      `json:"verdict"`
+	Why              string                      `json:"why,omitempty"`
+	VRAMExperts      int                         `json:"vramExperts"`
+	VRAMExpertsFull  int                         `json:"vramExpertsFull,omitempty"`
+	TotalExperts     int                         `json:"totalExperts"`
+	ExpertTotalBytes int64                       `json:"expertTotalBytes,omitempty"`
+	VRAMShare        float64                     `json:"vramShare"`
+	HostExperts      int                         `json:"hostExperts"`
+	CardUsedMiB      int                         `json:"cardUsedMib"`
+	CardTotalMiB     int                         `json:"cardTotalMib"`
+	HostTotalGiB     float64                     `json:"hostTotalGib"`
+	HostAvailableGiB float64                     `json:"hostAvailableGib,omitempty"`
+	LargestContext   map[string]ContextLimitInfo `json:"largestContext,omitempty"`
 }
 
 type LocalModel struct {
@@ -266,6 +269,10 @@ type LocalModel struct {
 	SupportsDrafterChoice bool                   `json:"supportsDrafterChoice"`
 	SupportsVision        bool                   `json:"supportsVision"`
 	SupportsMultiSlot     bool                   `json:"supportsMultiSlot"`
+	SupportsNVFP4KV       bool                   `json:"supportsNvfp4Kv"`
+	SupportsAdaptive      bool                   `json:"supportsAdaptive"`
+	SupportsRelaxedDraft  bool                   `json:"supportsRelaxedDraft"`
+	SupportsLossyRouting  bool                   `json:"supportsLossyRouting"`
 	MaxContextCap         int                    `json:"maxContextCap"`
 	PlanSummary           *ModelPlanSummary      `json:"planSummary,omitempty"`
 	PlanRaw               map[string]interface{} `json:"planRaw,omitempty"`
@@ -323,6 +330,21 @@ func (m *LocalModel) ComputeCapabilities() {
 	}
 
 	m.SupportsMultiSlot = m.Arch != "ernie55" && m.Arch != "glm5next"
+	m.SupportsAdaptive = m.Arch == "qwen4exp"
+	m.SupportsRelaxedDraft = m.Arch == "qwen4exp"
+	m.SupportsLossyRouting = m.Arch == "qwen4exp" || m.Arch == "deepseek41" || m.Arch == "hy4flash" || m.Arch == "ernie55"
+
+	kvList := m.SupportedKV
+	if len(kvList) == 0 {
+		kvList = archKVOptions[m.Arch]
+	}
+	m.SupportsNVFP4KV = false
+	for _, v := range kvList {
+		if v == "nvfp4" {
+			m.SupportsNVFP4KV = true
+			break
+		}
+	}
 
 	if m.Arch == "qwen4exp" {
 		if qwen4_35b {
@@ -382,6 +404,25 @@ func (m *LocalModel) BestKV(requested string, preferCompact bool) string {
 		}
 	}
 	return valid[0]
+}
+
+// BestKVForContext picks the KV format for a given context length. When the
+// requested KV is "auto" and the plan shows the default format cannot even
+// start at maxCtx, it switches to nvfp4 if nvfp4 can start at maxCtx.
+func (m *LocalModel) BestKVForContext(requested string, preferCompact bool, maxCtx int) (kv string, autoSwitched bool) {
+	// On Muse Glimmer 1.5, nvfp4 is ~5% slower than int8 and only needed for huge context,
+	// so preferCompact (speed mode) does not force nvfp4 there unless maxCtx requires it.
+	compact := preferCompact && m.Arch != "museglimmer"
+	kv = m.BestKV(requested, compact)
+	req := strings.ToLower(strings.TrimSpace(requested))
+	if (req == "" || req == "auto") && m.PlanSummary != nil && maxCtx > 0 {
+		if lc, ok := m.PlanSummary.LargestContext[kv]; ok && lc.Starts > 0 && maxCtx > lc.Starts {
+			if nv, ok := m.PlanSummary.LargestContext["nvfp4"]; ok && nv.Starts >= maxCtx {
+				return "nvfp4", true
+			}
+		}
+	}
+	return kv, false
 }
 
 type ServerConfigForm struct {
@@ -586,6 +627,8 @@ type ModelOverride struct {
 	IdleUnload      int    `json:"idleUnload,omitempty"`
 	Temperature     string `json:"temperature,omitempty"`
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
+	SpeedMode       string `json:"speedMode,omitempty"`    // "", "balanced", "fast", "max"
+	LearnProfile    bool   `json:"learnProfile,omitempty"` // qwen4exp: persist learned expert profile
 }
 
 type BenchOptions struct {
@@ -639,6 +682,8 @@ type HardwareInfo struct {
 	RAMFreeGB  float64   `json:"ramFreeGb"`
 	RAMTotalGB float64   `json:"ramTotalGb"`
 	RAMUsedGB  float64   `json:"ramUsedGb"`
+	CPUCores   int       `json:"cpuCores,omitempty"`
+	CPULogical int       `json:"cpuLogical,omitempty"`
 }
 
 type ServerTelemetry struct {

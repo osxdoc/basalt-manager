@@ -122,6 +122,10 @@ export function RefreshVersion() {
   return window['go']['main']['App']['RefreshVersion']();
 }
 
+export function ResetModelTuning(arg1) {
+  return window['go']['main']['App']['ResetModelTuning'](arg1);
+}
+
 export function RunBench(arg1) {
   return window['go']['main']['App']['RunBench'](arg1);
 }
@@ -192,6 +196,10 @@ export function StartServer(arg1) {
 
 export function StartTune(arg1) {
   return window['go']['main']['App']['StartTune'](arg1);
+}
+
+export function StartTuneMode(arg1, arg2) {
+  return window['go']['main']['App']['StartTuneMode'](arg1, arg2);
 }
 
 export function StopAuxTool() {

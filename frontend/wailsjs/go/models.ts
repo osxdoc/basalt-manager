@@ -2,8 +2,12 @@ export namespace main {
 	
 	export class TuneVariant {
 	    expertCache: number;
+	    param?: string;
+	    value?: string;
+	    label?: string;
 	    points: TunePoint[];
 	    seconds: number;
+	    scoreTps?: number;
 	    error?: string;
 	
 	    static createFrom(source: any = {}) {
@@ -13,8 +17,12 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.expertCache = source["expertCache"];
+	        this.param = source["param"];
+	        this.value = source["value"];
+	        this.label = source["label"];
 	        this.points = this.convertValues(source["points"], TunePoint);
 	        this.seconds = source["seconds"];
+	        this.scoreTps = source["scoreTps"];
 	        this.error = source["error"];
 	    }
 	
@@ -55,10 +63,14 @@ export namespace main {
 	export class Measurement {
 	    at: string;
 	    version: string;
+	    mode?: string;
 	    maxContext: number;
 	    slots: number;
 	    vision: boolean;
 	    expertCache: number;
+	    poolWorkers?: number;
+	    prefillCpuShare?: number;
+	    adaptSwaps?: number;
 	    points: TunePoint[];
 	    variants: TuneVariant[];
 	
@@ -70,10 +82,14 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.at = source["at"];
 	        this.version = source["version"];
+	        this.mode = source["mode"];
 	        this.maxContext = source["maxContext"];
 	        this.slots = source["slots"];
 	        this.vision = source["vision"];
 	        this.expertCache = source["expertCache"];
+	        this.poolWorkers = source["poolWorkers"];
+	        this.prefillCpuShare = source["prefillCpuShare"];
+	        this.adaptSwaps = source["adaptSwaps"];
 	        this.points = this.convertValues(source["points"], TunePoint);
 	        this.variants = this.convertValues(source["variants"], TuneVariant);
 	    }
@@ -101,10 +117,21 @@ export namespace main {
 	    maxContext: number;
 	    slots: number;
 	    vision: boolean;
+	    speedMode: string;
+	    learnProfile: boolean;
 	    canVision: boolean;
 	    canMultiSlot: boolean;
+	    canSpeedMode: boolean;
+	    canMaxSpeedMode: boolean;
+	    canLearnProfile: boolean;
 	    maxContextCap: number;
 	    largerThanRam: boolean;
+	    tightRam: boolean;
+	    hasLearned: boolean;
+	    contextHint?: string;
+	    slotsHint?: string;
+	    speedHint?: string;
+	    warnings?: string[];
 	    items: string[];
 	    error?: string;
 	    measurement?: Measurement;
@@ -120,10 +147,21 @@ export namespace main {
 	        this.maxContext = source["maxContext"];
 	        this.slots = source["slots"];
 	        this.vision = source["vision"];
+	        this.speedMode = source["speedMode"];
+	        this.learnProfile = source["learnProfile"];
 	        this.canVision = source["canVision"];
 	        this.canMultiSlot = source["canMultiSlot"];
+	        this.canSpeedMode = source["canSpeedMode"];
+	        this.canMaxSpeedMode = source["canMaxSpeedMode"];
+	        this.canLearnProfile = source["canLearnProfile"];
 	        this.maxContextCap = source["maxContextCap"];
 	        this.largerThanRam = source["largerThanRam"];
+	        this.tightRam = source["tightRam"];
+	        this.hasLearned = source["hasLearned"];
+	        this.contextHint = source["contextHint"];
+	        this.slotsHint = source["slotsHint"];
+	        this.speedHint = source["speedHint"];
+	        this.warnings = source["warnings"];
 	        this.items = source["items"];
 	        this.error = source["error"];
 	        this.measurement = this.convertValues(source["measurement"], Measurement);
@@ -314,6 +352,8 @@ export namespace main {
 	    ramFreeGb: number;
 	    ramTotalGb: number;
 	    ramUsedGb: number;
+	    cpuCores?: number;
+	    cpuLogical?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new HardwareInfo(source);
@@ -326,6 +366,8 @@ export namespace main {
 	        this.ramFreeGb = source["ramFreeGb"];
 	        this.ramTotalGb = source["ramTotalGb"];
 	        this.ramUsedGb = source["ramUsedGb"];
+	        this.cpuCores = source["cpuCores"];
+	        this.cpuLogical = source["cpuLogical"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -350,12 +392,15 @@ export namespace main {
 	    verdict: string;
 	    why?: string;
 	    vramExperts: number;
+	    vramExpertsFull?: number;
 	    totalExperts: number;
+	    expertTotalBytes?: number;
 	    vramShare: number;
 	    hostExperts: number;
 	    cardUsedMib: number;
 	    cardTotalMib: number;
 	    hostTotalGib: number;
+	    hostAvailableGib?: number;
 	    largestContext?: Record<string, ContextLimitInfo>;
 	
 	    static createFrom(source: any = {}) {
@@ -367,12 +412,15 @@ export namespace main {
 	        this.verdict = source["verdict"];
 	        this.why = source["why"];
 	        this.vramExperts = source["vramExperts"];
+	        this.vramExpertsFull = source["vramExpertsFull"];
 	        this.totalExperts = source["totalExperts"];
+	        this.expertTotalBytes = source["expertTotalBytes"];
 	        this.vramShare = source["vramShare"];
 	        this.hostExperts = source["hostExperts"];
 	        this.cardUsedMib = source["cardUsedMib"];
 	        this.cardTotalMib = source["cardTotalMib"];
 	        this.hostTotalGib = source["hostTotalGib"];
+	        this.hostAvailableGib = source["hostAvailableGib"];
 	        this.largestContext = this.convertValues(source["largestContext"], ContextLimitInfo, true);
 	    }
 	
@@ -409,6 +457,10 @@ export namespace main {
 	    supportsDrafterChoice: boolean;
 	    supportsVision: boolean;
 	    supportsMultiSlot: boolean;
+	    supportsNvfp4Kv: boolean;
+	    supportsAdaptive: boolean;
+	    supportsRelaxedDraft: boolean;
+	    supportsLossyRouting: boolean;
 	    maxContextCap: number;
 	    planSummary?: ModelPlanSummary;
 	    planRaw?: Record<string, any>;
@@ -433,6 +485,10 @@ export namespace main {
 	        this.supportsDrafterChoice = source["supportsDrafterChoice"];
 	        this.supportsVision = source["supportsVision"];
 	        this.supportsMultiSlot = source["supportsMultiSlot"];
+	        this.supportsNvfp4Kv = source["supportsNvfp4Kv"];
+	        this.supportsAdaptive = source["supportsAdaptive"];
+	        this.supportsRelaxedDraft = source["supportsRelaxedDraft"];
+	        this.supportsLossyRouting = source["supportsLossyRouting"];
 	        this.maxContextCap = source["maxContextCap"];
 	        this.planSummary = this.convertValues(source["planSummary"], ModelPlanSummary);
 	        this.planRaw = source["planRaw"];
@@ -506,6 +562,8 @@ export namespace main {
 	    idleUnload?: number;
 	    temperature?: string;
 	    reasoningEffort?: string;
+	    speedMode?: string;
+	    learnProfile?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ModelOverride(source);
@@ -528,6 +586,8 @@ export namespace main {
 	        this.idleUnload = source["idleUnload"];
 	        this.temperature = source["temperature"];
 	        this.reasoningEffort = source["reasoningEffort"];
+	        this.speedMode = source["speedMode"];
+	        this.learnProfile = source["learnProfile"];
 	    }
 	}
 	export class ServerConfigForm {

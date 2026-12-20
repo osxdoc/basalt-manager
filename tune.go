@@ -21,17 +21,19 @@ import (
 	"time"
 )
 
-// Test run: starts the model a few times on a port of its own,
-// reads a short, a long and a very long text with each variant, and keeps the
-// fastest one for this model file.
+// Test run: supports two modes.
+//   - "quick": uses bin/basalt-bench.exe on real fixtures (conv, struct, prose, 16K/32K prefill)
+//     to tune the biggest lossless speed knobs for RAM-spilled MoE models:
+//     pool-workers (all MoE), prefill-cpu-share and adapt-swaps (qwen4exp).
+//   - "full": starts the model on a temporary port, reads short/long/very long texts
+//     and tunes expert-cache for cards where prompt buffers compete with experts.
 //
-// What varies is how many experts the card holds (expert-cache). It is the one
-// setting that trades writing speed against room for reading long prompts, and
-// it has no value that is right for every card. Speeds come from the engine's
-// own "done" line, not from client timing.
+// In both modes a challenger must beat the baseline by at least tuneMinGain (5%)
+// and win again in a reversed-order confirmation round (AB/BA) before being saved.
 
 const (
 	tuneStartTimeout = 15 * time.Minute
+	tuneBenchTimeout = 12 * time.Minute
 	tuneReadBudget   = 120.0 // seconds one prompt may take to read, as predicted from the one before
 	tuneAnswerTokens = 400
 	tuneWarmupTokens = 12000
@@ -48,27 +50,37 @@ type TunePoint struct {
 // TuneVariant is one tried setting. ExpertCache 0 means the engine decides.
 type TuneVariant struct {
 	ExpertCache int         `json:"expertCache"`
+	Param       string      `json:"param,omitempty"`
+	Value       string      `json:"value,omitempty"`
+	Label       string      `json:"label,omitempty"`
 	Points      []TunePoint `json:"points"`
 	Seconds     float64     `json:"seconds"`
+	ScoreTPS    float64     `json:"scoreTps,omitempty"`
 	Error       string      `json:"error,omitempty"`
 }
 
 // Measurement is the result of a test run, kept per model file.
 type Measurement struct {
-	At          string        `json:"at"`
-	Version     string        `json:"version"`
-	MaxContext  int           `json:"maxContext"`
-	Slots       int           `json:"slots"`
-	Vision      bool          `json:"vision"`
-	ExpertCache int           `json:"expertCache"`
-	Points      []TunePoint   `json:"points"`
-	Variants    []TuneVariant `json:"variants"`
+	At              string        `json:"at"`
+	Version         string        `json:"version"`
+	Mode            string        `json:"mode,omitempty"`
+	MaxContext      int           `json:"maxContext"`
+	Slots           int           `json:"slots"`
+	Vision          bool          `json:"vision"`
+	ExpertCache     int           `json:"expertCache"`
+	PoolWorkers     int           `json:"poolWorkers,omitempty"`
+	PrefillCPUShare float64       `json:"prefillCpuShare,omitempty"`
+	AdaptSwaps      int           `json:"adaptSwaps,omitempty"`
+	Points          []TunePoint   `json:"points"`
+	Variants        []TuneVariant `json:"variants"`
 }
 
 // TuneProgress is sent to the interface while a test run is going on.
 type TuneProgress struct {
 	Active    bool   `json:"active"`
 	FileName  string `json:"fileName"`
+	Mode      string `json:"mode,omitempty"`
+	StepLabel string `json:"stepLabel,omitempty"`
 	Variant   int    `json:"variant"` // 1-based
 	Variants  int    `json:"variants"`
 	Phase     int    `json:"phase"` // 0 load, 1 short, 2 long, 3 very long
@@ -122,9 +134,32 @@ func pickVariant(vs []TuneVariant) int {
 	return best
 }
 
+// pickBestTPS returns the index of the highest-throughput candidate. Index 0 is
+// kept unless another candidate beats it by at least tuneMinGain (5%).
+func pickBestTPS(scores []float64) int {
+	best := -1
+	for i, s := range scores {
+		if s <= 0 {
+			continue
+		}
+		if best < 0 || s > scores[best] {
+			best = i
+		}
+	}
+	if best > 0 && scores[0] > 0 && scores[best] < scores[0]*(1+tuneMinGain) {
+		return 0
+	}
+	return best
+}
+
 // confirmsWin says whether the challenger was clearly faster in the second round.
 func confirmsWin(current, challenger TuneVariant) bool {
 	return pickVariant([]TuneVariant{current, challenger}) == 1
+}
+
+// confirmsTPSWin says whether the challenger beat baseline by >= tuneMinGain in round 2.
+func confirmsTPSWin(baselineTPS, challengerTPS float64) bool {
+	return baselineTPS > 0 && challengerTPS >= baselineTPS*(1+tuneMinGain)
 }
 
 // tuneCandidates lists the expert-cache values to try, the current one first.
@@ -147,6 +182,147 @@ func tuneCandidates(learned, onCard, total, perStep int) []int {
 	return []int{0}
 }
 
+// poolWorkerCandidates returns CPU thread counts to test (0 = engine auto first).
+func poolWorkerCandidates(cores int) []int {
+	if cores <= 4 {
+		return []int{0}
+	}
+	raw := []int{0}
+	if cores <= 8 {
+		raw = append(raw, cores-2, cores/2, cores)
+	} else if cores <= 16 {
+		raw = append(raw, cores*3/4, cores/2, cores-2)
+	} else {
+		raw = append(raw, cores*3/4, cores/2, cores/3)
+	}
+	seen := map[int]bool{0: true}
+	autoVal := cores - 1
+	out := []int{0}
+	for _, n := range raw[1:] {
+		if n < 2 || n == autoVal || seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	return out
+}
+
+func prefillCPUShareCandidates() []float64 {
+	return []float64{0.6, 0.3, 0.0, 0.85}
+}
+
+func adaptSwapsCandidates() []int {
+	return []int{96, 48, 32, 128}
+}
+
+type benchJSONResult struct {
+	Kind         string  `json:"kind"`
+	Name         string  `json:"name"`
+	DepthTokens  int     `json:"depth_tokens"`
+	PromptTokens int     `json:"prompt_tokens"`
+	PromptMS     float64 `json:"prompt_ms"`
+	EngineTokS   float64 `json:"engine_tok_s"`
+	WallTokS     float64 `json:"wall_tok_s"`
+	TokS         float64 `json:"tok_s"`
+	Tokens       int     `json:"tokens"`
+	DecodeMS     float64 `json:"decode_ms"`
+	Error        string  `json:"error"`
+}
+
+type benchJSONPayload struct {
+	Results []benchJSONResult `json:"results"`
+	Error   string            `json:"error"`
+}
+
+// parseBenchJSON parses the JSON output of `basalt-bench -o json`.
+func parseBenchJSON(raw []byte) (decodeTPS, prefillTPS float64, points []TunePoint, err error) {
+	start := bytes.IndexByte(raw, '{')
+	end := bytes.LastIndexByte(raw, '}')
+	if start < 0 || end <= start {
+		return 0, 0, nil, errors.New(tr("basalt-bench returned no JSON output.", "basalt-bench hat keine JSON-Ausgabe geliefert."))
+	}
+	var payload benchJSONPayload
+	if err := json.Unmarshal(raw[start:end+1], &payload); err != nil {
+		return 0, 0, nil, err
+	}
+	if payload.Error != "" {
+		return 0, 0, nil, errors.New(payload.Error)
+	}
+	var totalDecTok float64
+	var totalDecMS float64
+	var decFallbackSum float64
+	var decFallbackCnt int
+	var totalPrefTok float64
+	var totalPrefMS float64
+	var prefFallbackSum float64
+	var prefFallbackCnt int
+
+	for _, r := range payload.Results {
+		if r.Error != "" {
+			continue
+		}
+		isPrefill := strings.EqualFold(r.Kind, "prefill") || strings.EqualFold(r.Name, "prefill") ||
+			(r.DepthTokens > 0 && r.Tokens == 0 && r.TokS == 0)
+		if isPrefill {
+			tps := r.EngineTokS
+			if tps <= 0 {
+				tps = r.WallTokS
+			}
+			if tps <= 0 && r.PromptTokens > 0 && r.PromptMS > 0 {
+				tps = float64(r.PromptTokens) / (r.PromptMS / 1000.0)
+			}
+			if tps > 0 {
+				toks := r.PromptTokens
+				if toks <= 0 {
+					toks = r.DepthTokens
+				}
+				if toks > 0 && r.PromptMS > 0 {
+					totalPrefTok += float64(toks)
+					totalPrefMS += r.PromptMS
+				}
+				prefFallbackSum += tps
+				prefFallbackCnt++
+				points = append(points, TunePoint{PromptTokens: toks, ReadTPS: math.Round(tps*10) / 10})
+			}
+		} else {
+			tps := r.TokS
+			if tps <= 0 && r.Tokens > 0 && r.DecodeMS > 0 {
+				tps = float64(r.Tokens) / (r.DecodeMS / 1000.0)
+			}
+			if tps > 0 {
+				if r.Tokens > 0 && r.DecodeMS > 0 {
+					totalDecTok += float64(r.Tokens)
+					totalDecMS += r.DecodeMS
+				}
+				decFallbackSum += tps
+				decFallbackCnt++
+				pt := TunePoint{PromptTokens: r.PromptTokens, WriteTPS: math.Round(tps*10) / 10}
+				if r.EngineTokS > 0 {
+					pt.ReadTPS = math.Round(r.EngineTokS*10) / 10
+				} else if r.PromptTokens > 0 && r.PromptMS > 0 {
+					pt.ReadTPS = math.Round((float64(r.PromptTokens)/(r.PromptMS/1000.0))*10) / 10
+				}
+				points = append(points, pt)
+			}
+		}
+	}
+	if totalDecTok > 0 && totalDecMS > 0 {
+		decodeTPS = math.Round((totalDecTok/(totalDecMS/1000.0))*10) / 10
+	} else if decFallbackCnt > 0 {
+		decodeTPS = math.Round((decFallbackSum/float64(decFallbackCnt))*10) / 10
+	}
+	if totalPrefTok > 0 && totalPrefMS > 0 {
+		prefillTPS = math.Round((totalPrefTok/(totalPrefMS/1000.0))*10) / 10
+	} else if prefFallbackCnt > 0 {
+		prefillTPS = math.Round((prefFallbackSum/float64(prefFallbackCnt))*10) / 10
+	}
+	if decodeTPS <= 0 && prefillTPS <= 0 {
+		return 0, 0, nil, errors.New(tr("No speed readings found in benchmark output.", "Keine Geschwindigkeitswerte in der Benchmark-Ausgabe gefunden."))
+	}
+	return decodeTPS, prefillTPS, points, nil
+}
+
 // tunePrompt builds a text of about n tokens. The seed makes every variant read
 // the same text; the first line keeps the prompts from sharing a cached start.
 func tunePrompt(seed int64, tokens int, charsPerToken float64) string {
@@ -165,8 +341,23 @@ func tunePrompt(seed int64, tokens int, charsPerToken float64) string {
 	return b.String()
 }
 
-// StartTune begins a test run for the form's model. Progress comes as "tune:progress".
+// StartTune begins a test run for the form's model (defaults to quick bench mode
+// when basalt-bench.exe is available, else full long-text server mode).
 func (a *App) StartTune(form ServerConfigForm) error {
+	mode := "full"
+	if fileExists(filepath.Join(a.basaltDir, "bin", "basalt-bench.exe")) {
+		mode = "quick"
+	}
+	return a.StartTuneMode(form, mode)
+}
+
+// StartTuneMode begins a test run in either "quick" (basalt-bench multi-parameter)
+// or "full" (long-text server expert-cache) mode. Progress comes as "tune:progress".
+func (a *App) StartTuneMode(form ServerConfigForm, mode string) error {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "quick" && mode != "full" {
+		mode = "quick"
+	}
 	form.Preset = autoPreset
 	form = a.autoForm(form)
 	selected, _ := a.selectedLocalModels(form)
@@ -175,6 +366,9 @@ func (a *App) StartTune(form ServerConfigForm) error {
 	}
 	if !fileExists(a.basaltExe()) {
 		return errors.New(tr("bin\\basalt.exe not found.", "bin\\basalt.exe nicht gefunden."))
+	}
+	if mode == "quick" && !fileExists(filepath.Join(a.basaltDir, "bin", "basalt-bench.exe")) {
+		mode = "full"
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.tuneMu.Lock()
@@ -196,7 +390,11 @@ func (a *App) StartTune(form ServerConfigForm) error {
 			cancel()
 			close(done)
 		}()
-		a.runTune(ctx, selected[0], form)
+		if mode == "quick" {
+			a.runQuickTune(ctx, selected[0], form)
+		} else {
+			a.runTune(ctx, selected[0], form)
+		}
 	}()
 	return nil
 }
@@ -222,8 +420,400 @@ func (a *App) tuning() bool {
 	return a.tuneCancel != nil
 }
 
+// runQuickTune uses bin/basalt-bench.exe on real fixtures to optimize pool-workers,
+// prefill-cpu-share and adapt-swaps per model with AB/BA confirmation.
+func (a *App) runQuickTune(ctx context.Context, m LocalModel, form ServerConfigForm) {
+	prog := TuneProgress{Active: true, FileName: m.FileName, Mode: "quick", Variant: 1, Variants: 1}
+	a.emitEvent("tune:progress", prog)
+	finish := func(p TuneProgress) {
+		p.Active = false
+		a.emitEvent("tune:progress", p)
+	}
+
+	if a.GetServerTelemetry().Running {
+		a.emitLog(tr("[manager] Quick tuning: stopping the running server for this.", "[manager] Schnell-Optimierung: Der laufende Server wird dafür beendet."), "warn")
+		_ = a.StopServer()
+	}
+
+	exe := a.basaltExe()
+	benchExe := filepath.Join(a.basaltDir, "bin", "basalt-bench.exe")
+	form = a.fitFormToHardware(exe, form)
+
+	a.mu.RLock()
+	hw, version := a.hwInfo, a.installedVersion
+	fitCopy := a.state.FitOverrides
+	a.mu.RUnlock()
+
+	plan, _ := a.runModelMemoryDryRun(exe, m, form, hw, queryBasaltReclaimMiB())
+	hasRAMExperts := plan == nil || plan.TotalExperts == 0 || plan.VRAMShare < 0.99
+
+	// Build base basalt-bench CLI args (only flags guaranteed accepted by every model)
+	ov, _ := lookupOverride(form, m)
+	preferCompact := ov.SpeedMode == "fast" || ov.SpeedMode == "max"
+	kvVal, _ := m.BestKVForContext(form.KV, preferCompact, form.MaxContext)
+	benchCtx := min(form.MaxContext, 65536)
+	if benchCtx < 32768 {
+		benchCtx = max(form.MaxContext, 16384)
+	}
+	gpuVal := strings.TrimSpace(form.GPU)
+	if strings.TrimSpace(ov.GPU) != "" {
+		gpuVal = strings.TrimSpace(ov.GPU)
+	}
+	basePreArgs := []string{"--model", m.Path}
+	if gpuVal != "" && gpuVal != "0" {
+		basePreArgs = append(basePreArgs, "--gpu", gpuVal)
+		if isMultiGPUSpec(gpuVal) {
+			gm := strings.TrimSpace(form.GPUMode)
+			if strings.TrimSpace(ov.GPUMode) != "" {
+				gm = strings.TrimSpace(ov.GPUMode)
+			}
+			if gm != "" {
+				gm, _ = gpuModeFor(m, gm)
+				basePreArgs = append(basePreArgs, "--gpu-mode", gm)
+			}
+			gs := strings.TrimSpace(form.GPUShare)
+			if strings.TrimSpace(ov.GPUShare) != "" {
+				gs = strings.TrimSpace(ov.GPUShare)
+			}
+			if gs != "" {
+				basePreArgs = append(basePreArgs, "--gpu-share", gs)
+			}
+		}
+	}
+	baseEngArgs := []string{"--kv", kvVal, "--max-context", strconv.Itoa(benchCtx)}
+	if m.SupportsPLE {
+		baseEngArgs = append(baseEngArgs, "--ple-io", resolvePLEMode(m, form.PLE, hw))
+	}
+	if form.VRAMReserveMiB > 0 {
+		baseEngArgs = append(baseEngArgs, "--vram-reserve-mib", strconv.Itoa(form.VRAMReserveMiB))
+	}
+	if form.RAMReserveMiB > 0 {
+		baseEngArgs = append(baseEngArgs, "--ram-reserve-mib", strconv.Itoa(form.RAMReserveMiB))
+	}
+	if ec, ok := learnedExpertCacheFor(fitCopy, m.FileName); ok && strings.TrimSpace(form.ExpertCache) == "" {
+		baseEngArgs = append(baseEngArgs, "--expert-cache", strconv.Itoa(ec))
+	}
+
+	pwCands := []int{}
+	if hasRAMExperts && strings.TrimSpace(form.PoolWorkers) == "" {
+		if c := poolWorkerCandidates(hw.CPUCores); len(c) > 1 {
+			pwCands = c
+		}
+	}
+	pcsCands := []float64{}
+	if m.Arch == "qwen4exp" && hasRAMExperts && strings.TrimSpace(form.PrefillCPUShare) == "" {
+		pcsCands = prefillCPUShareCandidates()
+	}
+	asCands := []int{}
+	if m.Arch == "qwen4exp" && hasRAMExperts && strings.TrimSpace(form.AdaptSwaps) == "" {
+		asCands = adaptSwapsCandidates()
+	}
+
+	totalSteps := len(pwCands) + len(pcsCands) + len(asCands)
+	if totalSteps == 0 {
+		totalSteps = 1 // baseline speed measurement only
+	}
+	prog.Variants = totalSteps
+	a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning for %s (%d planned checks).", "[manager] Schnell-Optimierung für %s (%d geplante Messungen)."), m.Alias, totalSteps), "accent")
+
+	var allVariants []TuneVariant
+	var bestWriteTPS, bestReadTPS float64
+	stepNum := 0
+	changed := false
+	chosenPW := 0
+	chosenPCS := -1.0
+	chosenAS := -1
+
+	runBench := func(benchFlags, extraEng []string, label string) (float64, float64, []TunePoint, error) {
+		stepNum++
+		if stepNum > prog.Variants {
+			prog.Variants = stepNum
+		}
+		prog.Variant = stepNum
+		prog.StepLabel = label
+		prog.Phase = 1
+		a.emitEvent("tune:progress", prog)
+
+		args := append([]string{}, basePreArgs...)
+		args = append(args, benchFlags...)
+		args = append(args, "-o", "json", "--")
+		args = append(args, baseEngArgs...)
+		args = append(args, extraEng...)
+
+		bctx, cancel := context.WithTimeout(ctx, tuneBenchTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(bctx, benchExe, args...)
+		cmd.Dir = a.basaltDir
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow | createNewProcessGroup}
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		if ctx.Err() != nil {
+			return 0, 0, nil, ctx.Err()
+		}
+		if err != nil && stdout.Len() == 0 {
+			msg := strings.TrimSpace(stderr.String())
+			if len(msg) > 200 {
+				msg = msg[len(msg)-200:]
+			}
+			if msg == "" {
+				msg = err.Error()
+			}
+			return 0, 0, nil, errors.New(msg)
+		}
+		dec, pref, pts, perr := parseBenchJSON(stdout.Bytes())
+		if perr != nil {
+			return 0, 0, nil, perr
+		}
+		return dec, pref, pts, nil
+	}
+
+	cancelled := func() bool {
+		if ctx.Err() != nil {
+			a.emitLog(tr("[manager] Test run cancelled. Nothing was changed.", "[manager] Testlauf abgebrochen. Es wurde nichts geändert."), "warn")
+			prog.Cancelled = true
+			finish(prog)
+			return true
+		}
+		return false
+	}
+
+	// Stage 1: pool-workers (decode speed on conv,struct)
+	if len(pwCands) > 0 {
+		scores := make([]float64, len(pwCands))
+		for i, pw := range pwCands {
+			lbl := tr("CPU threads: auto", "CPU-Threads: automatisch")
+			extra := []string{}
+			valStr := "auto"
+			if pw > 0 {
+				lbl = fmt.Sprintf(tr("CPU threads: %d", "CPU-Threads: %d"), pw)
+				extra = []string{"--pool-workers", strconv.Itoa(pw)}
+				valStr = strconv.Itoa(pw)
+			}
+			dec, pref, pts, err := runBench([]string{"-t", "conv,struct", "--seed", "1"}, extra, lbl)
+			if cancelled() {
+				return
+			}
+			v := TuneVariant{Param: "pool-workers", Value: valStr, Label: lbl, Points: pts, ScoreTPS: dec}
+			if err != nil {
+				v.Error = err.Error()
+				a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning: %s failed: %v", "[manager] Schnell-Optimierung: %s fehlgeschlagen: %v"), lbl, err), "warn")
+			} else {
+				scores[i] = dec
+				if dec > bestWriteTPS {
+					bestWriteTPS = dec
+				}
+				if pref > bestReadTPS {
+					bestReadTPS = pref
+				}
+				a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning: %s → writes %.1f t/s.", "[manager] Schnell-Optimierung: %s → schreibt %.1f t/s."), lbl, dec), "info")
+			}
+			allVariants = append(allVariants, v)
+		}
+		if best := pickBestTPS(scores); best > 0 {
+			cand := pwCands[best]
+			a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning: %d CPU threads was faster, running confirmation check.", "[manager] Schnell-Optimierung: %d CPU-Threads war schneller, Gegenprobe läuft."), cand), "info")
+			cDec, _, _, cErr := runBench([]string{"-t", "conv,struct", "--seed", "1"}, []string{"--pool-workers", strconv.Itoa(cand)}, fmt.Sprintf(tr("Confirm CPU threads: %d", "Gegenprobe CPU-Threads: %d"), cand))
+			if cancelled() {
+				return
+			}
+			bDec, _, _, bErr := runBench([]string{"-t", "conv,struct", "--seed", "1"}, nil, tr("Confirm CPU threads: auto", "Gegenprobe CPU-Threads: automatisch"))
+			if cancelled() {
+				return
+			}
+			if cErr == nil && bErr == nil && confirmsTPSWin(bDec, cDec) {
+				chosenPW = cand
+				a.storeLearned(m.FileName, "pool-workers", cand)
+				a.clearProbeKey(m.FileName, "pool-workers")
+				changed = true
+				if cDec > bestWriteTPS {
+					bestWriteTPS = cDec
+				}
+				a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning: confirmed pool-workers=%d (%.1f vs %.1f t/s).", "[manager] Schnell-Optimierung: pool-workers=%d bestätigt (%.1f vs. %.1f t/s)."), cand, cDec, bDec), "ok")
+			} else {
+				a.emitLog(tr("[manager] Quick tuning: CPU thread advantage vanished in confirmation; keeping auto.", "[manager] Schnell-Optimierung: Vorsprung bei CPU-Threads in Gegenprobe weg; automatisch bleibt."), "info")
+				a.forgetLearnedKey(m.FileName, "pool-workers")
+				a.clearProbeKey(m.FileName, "pool-workers")
+			}
+		} else if scores[0] > 0 {
+			// Auto won cleanly: remove any stale learned or legacy probe pool-workers.
+			a.forgetLearnedKey(m.FileName, "pool-workers")
+			a.clearProbeKey(m.FileName, "pool-workers")
+		}
+	}
+
+	carriedPW := []string{}
+	if chosenPW > 0 {
+		carriedPW = []string{"--pool-workers", strconv.Itoa(chosenPW)}
+	}
+
+	// Stage 2: prefill-cpu-share (qwen4exp with RAM experts, 16K/32K prefill)
+	if len(pcsCands) > 0 {
+		scores := make([]float64, len(pcsCands))
+		for i, share := range pcsCands {
+			lbl := fmt.Sprintf(tr("Prefill CPU share: %.0f%%", "Prefill CPU-Anteil: %.0f %%"), share*100)
+			extra := append(append([]string{}, carriedPW...), "--prefill-cpu-share", fmt.Sprintf("%.2f", share))
+			_, pref, pts, err := runBench([]string{"-p", "16k,32k"}, extra, lbl)
+			if cancelled() {
+				return
+			}
+			v := TuneVariant{Param: "prefill-cpu-share", Value: fmt.Sprintf("%.2f", share), Label: lbl, Points: pts, ScoreTPS: pref}
+			if err != nil {
+				v.Error = err.Error()
+				a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning: %s failed: %v", "[manager] Schnell-Optimierung: %s fehlgeschlagen: %v"), lbl, err), "warn")
+			} else {
+				scores[i] = pref
+				if pref > bestReadTPS {
+					bestReadTPS = pref
+				}
+				a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning: %s → reads %.0f t/s.", "[manager] Schnell-Optimierung: %s → liest %.0f t/s."), lbl, pref), "info")
+			}
+			allVariants = append(allVariants, v)
+		}
+		if best := pickBestTPS(scores); best > 0 {
+			cand := pcsCands[best]
+			a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning: prefill-cpu-share %.2f was faster, running confirmation check.", "[manager] Schnell-Optimierung: prefill-cpu-share %.2f war schneller, Gegenprobe läuft."), cand), "info")
+			_, cPref, _, cErr := runBench([]string{"-p", "16k,32k"}, append(append([]string{}, carriedPW...), "--prefill-cpu-share", fmt.Sprintf("%.2f", cand)), fmt.Sprintf(tr("Confirm prefill CPU: %.0f%%", "Gegenprobe Prefill CPU: %.0f %%"), cand*100))
+			if cancelled() {
+				return
+			}
+			_, bPref, _, bErr := runBench([]string{"-p", "16k,32k"}, append(append([]string{}, carriedPW...), "--prefill-cpu-share", "0.60"), tr("Confirm prefill CPU: 60%", "Gegenprobe Prefill CPU: 60 %"))
+			if cancelled() {
+				return
+			}
+			if cErr == nil && bErr == nil && confirmsTPSWin(bPref, cPref) {
+				chosenPCS = cand
+				a.storeLearned(m.FileName, "prefill-cpu-share", cand)
+				a.clearProbeKey(m.FileName, "prefill-cpu-share")
+				changed = true
+				if cPref > bestReadTPS {
+					bestReadTPS = cPref
+				}
+				a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning: confirmed prefill-cpu-share=%.2f (%.0f vs %.0f t/s).", "[manager] Schnell-Optimierung: prefill-cpu-share=%.2f bestätigt (%.0f vs. %.0f t/s)."), cand, cPref, bPref), "ok")
+			} else {
+				a.forgetLearnedKey(m.FileName, "prefill-cpu-share")
+				a.clearProbeKey(m.FileName, "prefill-cpu-share")
+			}
+		} else if scores[0] > 0 {
+			a.forgetLearnedKey(m.FileName, "prefill-cpu-share")
+			a.clearProbeKey(m.FileName, "prefill-cpu-share")
+		}
+	}
+
+	// Stage 3: adapt-swaps (qwen4exp with RAM experts, conv + prose)
+	if len(asCands) > 0 {
+		scores := make([]float64, len(asCands))
+		for i, swaps := range asCands {
+			lbl := fmt.Sprintf(tr("Adaptive swaps: %d", "Adaptive Swaps: %d"), swaps)
+			extra := append(append([]string{}, carriedPW...), "--adapt-swaps", strconv.Itoa(swaps))
+			dec, _, pts, err := runBench([]string{"-t", "conv,prose", "--seed", "1"}, extra, lbl)
+			if cancelled() {
+				return
+			}
+			v := TuneVariant{Param: "adapt-swaps", Value: strconv.Itoa(swaps), Label: lbl, Points: pts, ScoreTPS: dec}
+			if err != nil {
+				v.Error = err.Error()
+				a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning: %s failed: %v", "[manager] Schnell-Optimierung: %s fehlgeschlagen: %v"), lbl, err), "warn")
+			} else {
+				scores[i] = dec
+				if dec > bestWriteTPS {
+					bestWriteTPS = dec
+				}
+				a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning: %s → writes %.1f t/s.", "[manager] Schnell-Optimierung: %s → schreibt %.1f t/s."), lbl, dec), "info")
+			}
+			allVariants = append(allVariants, v)
+		}
+		if best := pickBestTPS(scores); best > 0 {
+			cand := asCands[best]
+			a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning: adapt-swaps %d was faster, running confirmation check.", "[manager] Schnell-Optimierung: adapt-swaps %d war schneller, Gegenprobe läuft."), cand), "info")
+			cDec, _, _, cErr := runBench([]string{"-t", "conv,prose", "--seed", "1"}, append(append([]string{}, carriedPW...), "--adapt-swaps", strconv.Itoa(cand)), fmt.Sprintf(tr("Confirm adaptive swaps: %d", "Gegenprobe Adaptive Swaps: %d"), cand))
+			if cancelled() {
+				return
+			}
+			bDec, _, _, bErr := runBench([]string{"-t", "conv,prose", "--seed", "1"}, append(append([]string{}, carriedPW...), "--adapt-swaps", "96"), tr("Confirm adaptive swaps: 96", "Gegenprobe Adaptive Swaps: 96"))
+			if cancelled() {
+				return
+			}
+			if cErr == nil && bErr == nil && confirmsTPSWin(bDec, cDec) {
+				chosenAS = cand
+				a.storeLearned(m.FileName, "adapt-swaps", cand)
+				a.clearProbeKey(m.FileName, "adapt-swaps")
+				changed = true
+				if cDec > bestWriteTPS {
+					bestWriteTPS = cDec
+				}
+				a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning: confirmed adapt-swaps=%d (%.1f vs %.1f t/s).", "[manager] Schnell-Optimierung: adapt-swaps=%d bestätigt (%.1f vs. %.1f t/s)."), cand, cDec, bDec), "ok")
+			} else {
+				a.forgetLearnedKey(m.FileName, "adapt-swaps")
+				a.clearProbeKey(m.FileName, "adapt-swaps")
+			}
+		} else if scores[0] > 0 {
+			a.forgetLearnedKey(m.FileName, "adapt-swaps")
+			a.clearProbeKey(m.FileName, "adapt-swaps")
+		}
+	}
+
+	// If no tuning knobs applied (e.g. dense model or 100% VRAM), measure baseline speed once.
+	if len(allVariants) == 0 {
+		dec, pref, pts, err := runBench([]string{"-p", "16k", "-t", "conv,struct,prose", "--seed", "1"}, nil, tr("Measuring speed", "Geschwindigkeit messen"))
+		if cancelled() {
+			return
+		}
+		v := TuneVariant{Param: "baseline", Value: "auto", Label: tr("Default settings", "Standard-Einstellungen"), Points: pts, ScoreTPS: dec}
+		if err != nil {
+			v.Error = err.Error()
+			prog.Error = tr("The benchmark could not run: ", "Der Benchmark konnte nicht laufen: ") + err.Error()
+			a.emitLog(tr("[manager] Quick tuning without a result.", "[manager] Schnell-Optimierung ohne Ergebnis."), "err")
+			finish(prog)
+			return
+		}
+		bestWriteTPS, bestReadTPS = dec, pref
+		allVariants = append(allVariants, v)
+	}
+
+	if bestWriteTPS <= 0 && bestReadTPS <= 0 {
+		prog.Error = tr("The benchmark could not measure this model.", "Der Benchmark konnte dieses Modell nicht messen.")
+		a.emitLog(tr("[manager] Quick tuning without a result.", "[manager] Schnell-Optimierung ohne Ergebnis."), "err")
+		finish(prog)
+		return
+	}
+
+	summaryPts := []TunePoint{}
+	if bestWriteTPS > 0 {
+		summaryPts = append(summaryPts, TunePoint{PromptTokens: 4000, ReadTPS: bestReadTPS, WriteTPS: bestWriteTPS})
+	}
+	if bestReadTPS > 0 {
+		summaryPts = append(summaryPts, TunePoint{PromptTokens: 32768, ReadTPS: bestReadTPS, WriteTPS: bestWriteTPS})
+	}
+
+	ms := Measurement{
+		At: time.Now().Format(time.RFC3339), Version: version, Mode: "quick",
+		MaxContext: form.MaxContext, Slots: form.Slots, Vision: !strings.EqualFold(form.Vision, "off"),
+		PoolWorkers: chosenPW, Points: summaryPts, Variants: allVariants,
+	}
+	if chosenPCS >= 0 {
+		ms.PrefillCPUShare = chosenPCS
+	}
+	if chosenAS >= 0 {
+		ms.AdaptSwaps = chosenAS
+	}
+	a.mu.Lock()
+	if a.state.Measurements == nil {
+		a.state.Measurements = map[string]Measurement{}
+	}
+	a.state.Measurements[m.FileName] = ms
+	a.mu.Unlock()
+	a.saveState()
+
+	a.emitLog(fmt.Sprintf(tr("[manager] Quick tuning finished for %s (writes ~%.0f t/s, reads ~%.0f t/s).", "[manager] Schnell-Optimierung für %s fertig (schreibt ~%.0f t/s, liest ~%.0f t/s)."), m.Alias, bestWriteTPS, bestReadTPS), "ok")
+	prog.Changed = changed
+	prog.Done = true
+	finish(prog)
+}
+
 func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) {
-	prog := TuneProgress{Active: true, FileName: m.FileName, Variant: 1, Variants: 1}
+	prog := TuneProgress{Active: true, FileName: m.FileName, Mode: "full", Variant: 1, Variants: 1}
 	a.emitEvent("tune:progress", prog)
 	finish := func(p TuneProgress) {
 		p.Active = false
@@ -253,7 +843,11 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 				onCard, total = plan.VRAMExperts, plan.TotalExperts
 			}
 		}
-		candidates = tuneCandidates(learned, onCard, total, archExpertLayout[m.Arch].Layers)
+		perStep := 1
+		if layout, ok := expertLayoutForModel(m); ok && layout.Layers > 0 {
+			perStep = layout.Layers
+		}
+		candidates = tuneCandidates(learned, onCard, total, perStep)
 	}
 	prog.Variants = len(candidates)
 	a.emitLog(fmt.Sprintf(tr("[manager] Test run for %s: %d setting(s), context %d.", "[manager] Testlauf für %s: %d Einstellung(en), Kontext %d."), m.Alias, len(candidates), form.MaxContext), "accent")
@@ -264,8 +858,9 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 	// measure runs one setting; false means the user cancelled.
 	measure := func(ec int) (TuneVariant, bool) {
 		prog.Variant, prog.Phase = len(variants)+1, 0
+		prog.StepLabel = tuneLabel(ec)
 		a.emitEvent("tune:progress", prog)
-		v := TuneVariant{ExpertCache: ec}
+		v := TuneVariant{ExpertCache: ec, Param: "expert-cache", Label: tuneLabel(ec)}
 		points, err := a.tuneVariant(ctx, exe, form, m, ec, len(variants) == 0, &depths, &texts, func(phase int) {
 			prog.Phase = phase
 			a.emitEvent("tune:progress", prog)
@@ -323,7 +918,7 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 	}
 	chosen := variants[best]
 	ms := Measurement{
-		At: time.Now().Format(time.RFC3339), Version: version,
+		At: time.Now().Format(time.RFC3339), Version: version, Mode: "full",
 		MaxContext: form.MaxContext, Slots: form.Slots, Vision: !strings.EqualFold(form.Vision, "off"),
 		ExpertCache: chosen.ExpertCache, Points: chosen.Points, Variants: variants,
 	}
@@ -375,10 +970,12 @@ func (a *App) tuneVariant(ctx context.Context, exe string, form ServerConfigForm
 		delete(entry, "expert-cache") // the stored limit: this variant runs without it
 	}
 	delete(entry, "idle-unload")
+	delete(entry, "expert-profile-save")
 	if engine, ok := cfg["engine"].(map[string]interface{}); ok {
 		// Test texts must not land in the user's conversation cache on disk.
 		delete(engine, "conversation-cache-disk-mib")
 		delete(engine, "conversation-cache-dir")
+		delete(engine, "expert-profile-save")
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

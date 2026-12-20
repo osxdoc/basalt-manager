@@ -98,9 +98,12 @@ func resolvePLEMode(m LocalModel, requested string, hw HardwareInfo) string {
 	if req == "ram" || req == "direct" {
 		return req
 	}
-	// Auto: keep small IQ4_NL n-gram tables (Qwen4-35B-A3B ~34.4 GB) in RAM when >= 48 GB RAM is present;
-	// larger Q8_0 PLE packs (~44.6 GB, ~21 GiB PLE) need >= 64 GB RAM for safe RAM pinning;
-	// keep huge tables (MXFP8 / Hy4-flash / DeepSeek) on NVMe SSD unless >= 128 GB RAM is installed.
+	// Auto:
+	// - Qwen4-35B-A3B STQ (~26.6 GB, ~11.4 GiB experts + 10.7 GiB PLE): fits in >= 32 GB RAM.
+	// - Qwen4-35B-A3B IQ4_NL (~34.4 GB): keep in RAM when >= 48 GB RAM is present.
+	// - Qwen4-35B-A3B Q8_0 PLE (~44.6 GB, ~21 GiB PLE): needs >= 64 GB RAM.
+	// - DeepSeek-V4.1-Flash (~121 GiB experts + ~139 GiB Engram): needs >= 256 GB RAM.
+	// - Hy4-flash (~78 GiB experts + ~59 GiB Engram): needs >= 192 GB RAM.
 	ramGB := nominalRAMGB(hw.RAMTotalGB)
 	n := strings.ToLower(m.Alias + " " + m.FileName)
 	if isQwen4_35B(m.ModelName, m.FileName) {
@@ -111,14 +114,46 @@ func resolvePLEMode(m LocalModel, requested string, hw HardwareInfo) string {
 			}
 			return "direct"
 		}
+		if m.SizeGB > 0 && m.SizeGB <= 28.0 && ramGB >= 32 {
+			return "ram"
+		}
 		if m.SizeGB <= 40.0 && ramGB >= 48 {
 			return "ram"
 		}
+	}
+	if m.Arch == "deepseek41" {
+		if ramGB >= 256 {
+			return "ram"
+		}
+		return "direct"
+	}
+	if m.Arch == "hy4flash" {
+		if ramGB >= 192 {
+			return "ram"
+		}
+		return "direct"
 	}
 	if ramGB >= 128 {
 		return "ram"
 	}
 	return "direct"
+}
+
+func learnedProfileRelPath(basaltDir, cfgParent, fileName string) string {
+	stem := strings.TrimSuffix(filepath.Base(fileName), filepath.Ext(fileName))
+	var clean strings.Builder
+	for _, r := range stem {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+			clean.WriteRune(r)
+		} else {
+			clean.WriteByte('_')
+		}
+	}
+	absProf := filepath.Join(basaltDir, "data", "profiles", "learned-"+clean.String()+".prof")
+	if rel, err := filepath.Rel(cfgParent, absProf); err == nil {
+		return filepath.ToSlash(rel)
+	}
+	return filepath.ToSlash(absProf)
 }
 
 func isMultiGPUSpec(gpu string) bool {
@@ -441,12 +476,6 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 		}
 		usedAliases[alias] = true
 
-		mKVReq := reqKV
-		if hasOv && strings.TrimSpace(ov.KV) != "" {
-			mKVReq = strings.TrimSpace(ov.KV)
-		}
-		kvVal := m.BestKV(mKVReq, preferCompact)
-
 		ctxVal := reqCtx
 		if hasOv && ov.MaxContext >= 1024 {
 			ctxVal = ov.MaxContext
@@ -454,6 +483,17 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 		if m.MaxContextCap > 0 && ctxVal > m.MaxContextCap && strings.TrimSpace(form.RopeScaling) == "" {
 			ctxVal = m.MaxContextCap
 		}
+
+		mSpeedMode := "balanced"
+		if hasOv {
+			mSpeedMode = normalizeSpeedMode(ov.SpeedMode)
+		}
+		mKVReq := reqKV
+		if hasOv && strings.TrimSpace(ov.KV) != "" {
+			mKVReq = strings.TrimSpace(ov.KV)
+		}
+		kvCompact := preferCompact || mSpeedMode == "fast" || mSpeedMode == "max"
+		kvVal, _ := m.BestKVForContext(mKVReq, kvCompact, ctxVal)
 
 		mGPU := gpuVal
 		mGPUMode := gpuMode
@@ -568,6 +608,39 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 			}
 		}
 
+		// Per-model speed profile (validated against data/flags.toml per arch)
+		if mSpeedMode == "fast" || mSpeedMode == "max" {
+			if strings.TrimSpace(form.RoutePrior) == "" {
+				switch m.Arch {
+				case "deepseek41":
+					entry["route-prior"] = 0.1
+				case "hy4flash":
+					entry["route-prior"] = 0.01
+				case "ernie55":
+					entry["route-prior"] = 0.05
+				}
+			}
+		}
+		if mSpeedMode == "max" {
+			if m.SupportsRelaxedDraft && strings.TrimSpace(form.RelaxedDrafting) == "" {
+				entry["relaxed-drafting"] = 0.5
+			}
+			if strings.TrimSpace(form.RouteTailSkip) == "" {
+				switch m.Arch {
+				case "qwen4exp":
+					// Only useful when some experts sit outside VRAM.
+					if m.PlanSummary == nil || m.PlanSummary.TotalExperts == 0 || m.PlanSummary.VRAMShare < 0.99 {
+						entry["route-tail-skip"] = 9
+					}
+				case "deepseek41":
+					entry["route-tail-skip"] = 5
+				}
+			}
+		}
+		if hasOv && ov.LearnProfile && m.SupportsAdaptive && strings.TrimSpace(form.ExpertProfileSave) == "" {
+			entry["expert-profile-save"] = learnedProfileRelPath(a.basaltDir, cfgParent, m.FileName)
+		}
+
 		// Merge saved basalt-probe overrides for this model (unless explicitly overridden in form)
 		probeVals := overrides[m.FileName]
 		if probeVals == nil {
@@ -585,6 +658,23 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 				continue
 			}
 			entry[pk] = pv
+		}
+
+		// Learned from test run (supersedes legacy basalt-probe overrides unless set in form)
+		if !explicitPoolWorkers {
+			if pw, ok := learnedPoolWorkersFor(fitOverrides, m.FileName); ok {
+				entry["pool-workers"] = pw
+			}
+		}
+		if m.Arch == "qwen4exp" && !explicitPrefillCPU {
+			if pcs, ok := learnedPrefillCPUShareFor(fitOverrides, m.FileName); ok {
+				entry["prefill-cpu-share"] = pcs
+			}
+		}
+		if m.Arch == "qwen4exp" && !explicitAdaptSwaps {
+			if as, ok := learnedAdaptSwapsFor(fitOverrides, m.FileName); ok {
+				entry["adapt-swaps"] = as
+			}
 		}
 
 		// Learned on this machine: fewer card experts so the prompt path has room

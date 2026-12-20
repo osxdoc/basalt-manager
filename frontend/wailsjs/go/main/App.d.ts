@@ -62,6 +62,8 @@ export function PreviewConfig(arg1:main.ServerConfigForm):Promise<main.ConfigPre
 
 export function RefreshVersion():Promise<string>;
 
+export function ResetModelTuning(arg1:string):Promise<void>;
+
 export function RunBench(arg1:main.ServerConfigForm):Promise<void>;
 
 export function RunBenchCustom(arg1:main.ServerConfigForm,arg2:main.BenchOptions):Promise<void>;
@@ -97,6 +99,8 @@ export function StartBasaltUpdate():Promise<void>;
 export function StartServer(arg1:main.ServerConfigForm):Promise<main.ServerTelemetry>;
 
 export function StartTune(arg1:main.ServerConfigForm):Promise<void>;
+
+export function StartTuneMode(arg1:main.ServerConfigForm,arg2:string):Promise<void>;
 
 export function StopAuxTool():Promise<void>;
 

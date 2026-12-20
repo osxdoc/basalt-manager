@@ -112,41 +112,88 @@ func (a *App) runModelMemoryDryRun(exe string, m LocalModel, form ServerConfigFo
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 
+	ov, hasOv := lookupOverride(form, m)
+
 	gpuVal := strings.TrimSpace(form.GPU)
+	if hasOv && strings.TrimSpace(ov.GPU) != "" {
+		gpuVal = strings.TrimSpace(ov.GPU)
+	}
 	if gpuVal == "" {
 		gpuVal = "0"
 	}
-	kvVal := m.BestKV(form.KV, form.Preset == "light")
-	ctxVal := form.MaxContext
-	if ctxVal < 1024 {
-		ctxVal = 131072
+	ctxVal := effectiveContext(m, form)
+	slots := effectiveSlots(m, formSlotsFor(m, form))
+	kvReq := strings.TrimSpace(form.KV)
+	if hasOv && strings.TrimSpace(ov.KV) != "" {
+		kvReq = strings.TrimSpace(ov.KV)
 	}
-	if m.MaxContextCap > 0 && ctxVal > m.MaxContextCap && strings.TrimSpace(form.RopeScaling) == "" {
-		ctxVal = m.MaxContextCap
-	}
+	preferCompact := form.Preset == "light" || (hasOv && (ov.SpeedMode == "fast" || ov.SpeedMode == "max"))
+	kvVal, _ := m.BestKVForContext(kvReq, preferCompact, ctxVal)
 
 	args := []string{
 		"--model", m.Path,
+		"--serve",
 		"--gpu", gpuVal,
 		"--kv", kvVal,
 		"--max-context", strconv.Itoa(ctxVal),
 	}
 	if isMultiGPUSpec(gpuVal) {
-		if gm := strings.ToLower(strings.TrimSpace(form.GPUMode)); gm != "" {
+		gm := strings.ToLower(strings.TrimSpace(form.GPUMode))
+		if hasOv && strings.TrimSpace(ov.GPUMode) != "" {
+			gm = strings.ToLower(strings.TrimSpace(ov.GPUMode))
+		}
+		if gm != "" {
+			gm, _ = gpuModeFor(m, gm)
 			args = append(args, "--gpu-mode", gm)
 		}
-		if gs := strings.TrimSpace(form.GPUShare); gs != "" {
+		gs := strings.TrimSpace(form.GPUShare)
+		if hasOv && strings.TrimSpace(ov.GPUShare) != "" {
+			gs = strings.TrimSpace(ov.GPUShare)
+		}
+		if gs != "" {
 			args = append(args, "--gpu-share", gs)
 		}
 	}
-	if m.SupportsMultiSlot && form.Slots > 1 {
-		args = append(args, "--max-running", strconv.Itoa(form.Slots))
+	if m.SupportsMultiSlot && slots > 1 {
+		args = append(args, "--max-running", strconv.Itoa(slots))
 	}
 	if kvPoolVal, ok, _ := kvPoolFor(m, form.KVPool); ok {
 		args = append(args, "--kv-pool", fmt.Sprintf("%v", kvPoolVal))
 	}
 	if m.SupportsPLE {
-		args = append(args, "--ple-io", resolvePLEMode(m, form.PLE, hw))
+		pleReq := form.PLE
+		if hasOv && strings.TrimSpace(ov.PLE) != "" {
+			pleReq = ov.PLE
+		}
+		args = append(args, "--ple-io", resolvePLEMode(m, pleReq, hw))
+	}
+	visionReq := form.Vision
+	if hasOv && strings.TrimSpace(ov.Vision) != "" {
+		visionReq = ov.Vision
+	}
+	if v, _ := visionFor(m, visionReq); v == "dynamic" {
+		// Bare engine switch plans the dynamic image encoder's buffers/headroom.
+		args = append(args, "--vision")
+	}
+	drafterReq := form.Drafter
+	if hasOv && strings.TrimSpace(ov.Drafter) != "" {
+		drafterReq = ov.Drafter
+	}
+	if drafterReq == "off" {
+		args = append(args, "--spec", "0")
+	} else {
+		if (drafterReq == "dflash2" || drafterReq == "mtp") && m.SupportsDrafterChoice {
+			args = append(args, "--drafter", drafterReq)
+		} else if drafterReq == "dmtp" && m.Arch == "qwen4exp" {
+			args = append(args, "--drafter", "dmtp")
+		}
+		specStr := form.Spec
+		if hasOv && strings.TrimSpace(ov.Spec) != "" {
+			specStr = ov.Spec
+		}
+		if sv, ok := parseOptInt(specStr); ok && sv >= 0 {
+			args = append(args, "--spec", strconv.Itoa(sv))
+		}
 	}
 	if form.VRAMReserveMiB > 0 {
 		args = append(args, "--vram-reserve-mib", strconv.Itoa(form.VRAMReserveMiB))

@@ -96,9 +96,43 @@ type expertLayout struct {
 	ColumnMiB int // VRAM of one expert in every layer (one expert-cache step per layer)
 }
 
-// archExpertLayout: measured from the engine log (mistral5: 65 a layer = 5.87 GiB).
+// archExpertLayout: routed expert counts and layer counts per architecture
+// (from docs/models/index.md). ColumnMiB is overridden dynamically from
+// --gpu-plan when ExpertTotalBytes is available.
 var archExpertLayout = map[string]expertLayout{
-	"mistral5": {Experts: 512, Layers: 29, ColumnMiB: 92},
+	"mistral5":   {Experts: 512, Layers: 29, ColumnMiB: 92},
+	"qwen4exp":   {Experts: 256, Layers: 40, ColumnMiB: 69},
+	"deepseek41": {Experts: 384, Layers: 40, ColumnMiB: 320},
+	"hy4flash":   {Experts: 512, Layers: 41, ColumnMiB: 156},
+	"ernie55":    {Experts: 512, Layers: 42, ColumnMiB: 260},
+	"inkling2":   {Experts: 128, Layers: 24, ColumnMiB: 118},
+	"gemma4":     {Experts: 128, Layers: 30, ColumnMiB: 120},
+}
+
+// expertLayoutForModel refines archExpertLayout using live --gpu-plan data
+// (distinguishing Qwen4-35B 40x256 from Flash-Next 48x512 and computing exact ColumnMiB).
+func expertLayoutForModel(m LocalModel) (expertLayout, bool) {
+	l, ok := archExpertLayout[m.Arch]
+	if !ok {
+		return expertLayout{}, false
+	}
+	if m.Arch == "qwen4exp" && !isQwen4_35B(m.ModelName, m.FileName) {
+		if m.PlanSummary != nil && m.PlanSummary.TotalExperts >= 20000 {
+			l.Experts = 512
+			l.Layers = 48
+		}
+	}
+	if m.PlanSummary != nil && m.PlanSummary.TotalExperts > 0 && m.PlanSummary.ExpertTotalBytes > 0 && l.Layers > 0 {
+		perLayer := m.PlanSummary.TotalExperts / l.Layers
+		if perLayer > 0 {
+			l.Experts = perLayer
+		}
+		colBytes := float64(m.PlanSummary.ExpertTotalBytes) / float64(m.PlanSummary.TotalExperts) * float64(l.Layers)
+		if colMiB := int(math.Round(colBytes / (1024 * 1024))); colMiB > 0 {
+			l.ColumnMiB = colMiB
+		}
+	}
+	return l, true
 }
 
 const (
@@ -317,17 +351,45 @@ func (a *App) restartForFit() {
 	}
 }
 
-// forgetLearnedExpertCache lets the engine divide the experts itself again.
-func (a *App) forgetLearnedExpertCache(fileName string) {
+// forgetLearnedKey removes one learned override for a model file.
+func (a *App) forgetLearnedKey(fileName, key string) {
 	a.mu.Lock()
 	if fo := a.state.FitOverrides[fileName]; fo != nil {
-		delete(fo, "expert-cache")
+		delete(fo, key)
 		if len(fo) == 0 {
 			delete(a.state.FitOverrides, fileName)
 		}
 	}
 	a.mu.Unlock()
 	a.saveState()
+}
+
+// forgetLearnedExpertCache lets the engine divide the experts itself again.
+func (a *App) forgetLearnedExpertCache(fileName string) {
+	a.forgetLearnedKey(fileName, "expert-cache")
+}
+
+// clearProbeKey removes one legacy basalt-probe override for a model file when
+// a newer test run supersedes it.
+func (a *App) clearProbeKey(fileName, key string) {
+	a.mu.Lock()
+	changed := false
+	for _, k := range []string{fileName, key} {
+		_ = k
+	}
+	if po := a.state.ProbeOverrides[fileName]; po != nil {
+		if _, ok := po[key]; ok {
+			delete(po, key)
+			changed = true
+			if len(po) == 0 {
+				delete(a.state.ProbeOverrides, fileName)
+			}
+		}
+	}
+	a.mu.Unlock()
+	if changed {
+		a.saveState()
+	}
 }
 
 // learnedExpertCacheFor returns the learned expert-cache (blobs) for a model file.
@@ -338,6 +400,51 @@ func learnedExpertCacheFor(fit map[string]map[string]interface{}, fileName strin
 		}
 	}
 	return 0, false
+}
+
+// learnedPoolWorkersFor returns the tuned CPU pool-workers count for a model file.
+func learnedPoolWorkersFor(fit map[string]map[string]interface{}, fileName string) (int, bool) {
+	if fo := fit[fileName]; fo != nil {
+		if v, ok := toInt(fo["pool-workers"]); ok && v > 0 {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
+// learnedPrefillCPUShareFor returns the tuned prefill-cpu-share for a model file.
+func learnedPrefillCPUShareFor(fit map[string]map[string]interface{}, fileName string) (float64, bool) {
+	if fo := fit[fileName]; fo != nil {
+		if raw, exists := fo["prefill-cpu-share"]; exists {
+			if v, ok := toFloat(raw); ok && v >= 0 && v <= 1 {
+				return v, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// learnedAdaptSwapsFor returns the tuned adapt-swaps count for a model file.
+func learnedAdaptSwapsFor(fit map[string]map[string]interface{}, fileName string) (int, bool) {
+	if fo := fit[fileName]; fo != nil {
+		if raw, exists := fo["adapt-swaps"]; exists {
+			if v, ok := toInt(raw); ok && v >= 0 {
+				return v, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// hasLearnedOverrides reports whether a model has stored fit or legacy probe overrides.
+func hasLearnedOverrides(fit, probe map[string]map[string]interface{}, fileName string) bool {
+	if fo := fit[fileName]; len(fo) > 0 {
+		return true
+	}
+	if po := probe[fileName]; len(po) > 0 {
+		return true
+	}
+	return false
 }
 
 // fitRAMReserveFor returns the RAM reserve stored for a model file. It replaces
