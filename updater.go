@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+var basaltGitHubLatestAPI = GitHubLatestAPI
+
 func selectReleaseAssets(assets []ReleaseAsset) (*ReleaseAsset, *ReleaseAsset) {
 	var winAsset, manifestAsset *ReleaseAsset
 	for i := range assets {
@@ -81,7 +83,7 @@ func computeFileSHA256(path string) (string, error) {
 func (a *App) CheckForUpdates() ReleaseInfo {
 	installed := a.RefreshVersion()
 	client := &http.Client{Timeout: 12 * time.Second}
-	req, err := http.NewRequest("GET", GitHubLatestAPI, nil)
+	req, err := http.NewRequest("GET", basaltGitHubLatestAPI, nil)
 	if err != nil {
 		return ReleaseInfo{InstalledVersion: installed, Error: err.Error()}
 	}
@@ -197,7 +199,19 @@ func (a *App) StartBasaltUpdate() error {
 
 	if rel == nil || rel.Asset == nil {
 		a.updMu.Unlock()
-		return errors.New(tr("No matching Windows x64 release loaded. Please click 'Check for updates' first.", "Kein passendes Windows-x64-Release geladen. Bitte zuerst 'Auf Updates prüfen' klicken."))
+		fetched := a.CheckForUpdates()
+		if fetched.Error != "" {
+			return fmt.Errorf(tr("Could not check latest Basalt release: %s", "Konnte neuestes Basalt-Release nicht prüfen: %s"), fetched.Error)
+		}
+		if fetched.Asset == nil {
+			return errors.New(tr("No matching Windows x64 release found on GitHub.", "Kein passendes Windows-x64-Release auf GitHub gefunden."))
+		}
+		a.updMu.Lock()
+		if a.updActive {
+			a.updMu.Unlock()
+			return errors.New(tr("An update is already running.", "Es läuft bereits ein Update."))
+		}
+		rel = &fetched
 	}
 	a.updActive = true
 	a.updMu.Unlock()
@@ -504,6 +518,7 @@ func (a *App) runUpdateWorker(basaltDir string, asset ReleaseAsset, manifest *Re
 	reqChanged := (newDeps != oldDeps) || (hasUVLock && !hasVenvPy)
 
 	newVer := a.RefreshVersion()
+	a.saveState()
 	a.emitLog(fmt.Sprintf(tr("[updater] Update to %s finished (installed: %s).", "[updater] Update auf %s erfolgreich abgeschlossen (installiert: %s)!"), tag, newVer), "ok")
 
 	a.emitEvent("update:progress", UpdateProgress{

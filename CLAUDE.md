@@ -22,7 +22,7 @@ wails dev                                       # live dev with frontend hot rel
 
 `wails build` regenerates `frontend\wailsjs\` (the JS bindings for exported `App` methods) and embeds `frontend\dist`. Users run `..\Basalt-Manager.exe`, a copy of `build\bin\Basalt-Manager.exe`. After a build, copy it there. Close the running manager first, because the exe is locked while it runs.
 
-`frontend\public\.gitkeep` is copied to `frontend\dist` by Vite, so `go:embed` finds the folder before the first build and the tests run in a fresh clone. Raise the version in both `models.go` (`AppVersion`) and `wails.json` (`productVersion`). Never commit `manager_state.json`: it holds the API key in plain text. Build anything you share with `-trimpath`, or the exe contains your user folder.
+`frontend\public\.gitkeep` is copied to `frontend\dist` by Vite, so `go:embed` finds the folder before the first build and the tests run in a fresh clone. Before tagging a release (`vX.Y.Z`), move the entries from `## [Unreleased]` in `CHANGELOG.md` into a new `## [X.Y.Z] - YYYY-MM-DD` section and raise the version in both `models.go` (`AppVersion`) and `wails.json` (`productVersion`); `.github\workflows\build.yml` automatically publishes that section as the GitHub release notes via `scripts\release-notes.ps1`. Never commit `manager_state.json`: it holds the API key in plain text. Build anything you share with `-trimpath`, or the exe contains your user folder.
 
 ## Architecture
 

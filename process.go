@@ -296,7 +296,9 @@ func findUVExe() string {
 		}
 		// winget may only add this folder to PATH, which a running manager does not see
 		pkgs, _ := filepath.Glob(filepath.Join(localApp, "Microsoft", "WinGet", "Packages", "astral-sh.uv_*", "uv.exe"))
+		pkgsNested, _ := filepath.Glob(filepath.Join(localApp, "Microsoft", "WinGet", "Packages", "astral-sh.uv_*", "*", "uv.exe"))
 		candidates = append(candidates, pkgs...)
+		candidates = append(candidates, pkgsNested...)
 		for _, c := range candidates {
 			if fileExists(c) {
 				return c
@@ -304,9 +306,13 @@ func findUVExe() string {
 		}
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		c := filepath.Join(home, ".local", "bin", "uv.exe")
-		if fileExists(c) {
-			return c
+		for _, c := range []string{
+			filepath.Join(home, ".local", "bin", "uv.exe"),
+			filepath.Join(home, ".cargo", "bin", "uv.exe"),
+		} {
+			if fileExists(c) {
+				return c
+			}
 		}
 	}
 	return ""
@@ -637,7 +643,7 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 				}
 			}
 		}
-		if hasOv && ov.LearnProfile && m.SupportsAdaptive && strings.TrimSpace(form.ExpertProfileSave) == "" {
+		if hasOv && ov.LearnProfile && m.SupportsAdaptive && hasSpilledExperts(m) && strings.TrimSpace(form.ExpertProfileSave) == "" {
 			entry["expert-profile-save"] = learnedProfileRelPath(a.basaltDir, cfgParent, m.FileName)
 		}
 

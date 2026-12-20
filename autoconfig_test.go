@@ -219,6 +219,58 @@ func TestBottleneckWarningsAndHints(t *testing.T) {
 	}
 }
 
+func TestLearnProfileHiddenWhenAllExpertsInVRAM(t *testing.T) {
+	dir := t.TempDir()
+	qw := qwenModel(dir)
+	qw.PlanSummary = &ModelPlanSummary{
+		VRAMExperts:     10240,
+		VRAMExpertsFull: 10240,
+		TotalExperts:    10240,
+		VRAMShare:       1.0,
+	}
+	app, tmp := fitTestApp(t, qw)
+	app.stateFile = filepath.Join(tmp, "manager_state.json")
+
+	form := ServerConfigForm{
+		Preset:             autoPreset,
+		SelectedModelPaths: []string{qw.Path},
+		ModelOverrides: map[string]ModelOverride{
+			qw.FileName: {MaxContext: 262144, Slots: 4, Vision: "dynamic", LearnProfile: true},
+		},
+	}
+	info := app.GetAutoInfo(form)
+	if info.CanLearnProfile || info.LearnProfile {
+		t.Errorf("expected CanLearnProfile=false and LearnProfile=false when 100%% experts fit in VRAM, got can=%v learn=%v",
+			info.CanLearnProfile, info.LearnProfile)
+	}
+	cfg, err := app.buildConfigMap(app.autoForm(form), filepath.Join(tmp, "configs", "full_vram.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := cfg["models"].([]map[string]interface{})[0]
+	if _, has := e["expert-profile-save"]; has {
+		t.Errorf("expected expert-profile-save omitted when all experts fit in VRAM, got %v", e["expert-profile-save"])
+	}
+
+	// Experts spill at full context even if all fit at start -> keep toggle visible.
+	app.localModels[0].PlanSummary.VRAMExpertsFull = 8000
+	info = app.GetAutoInfo(form)
+	if !info.CanLearnProfile || !info.LearnProfile {
+		t.Errorf("expected toggle visible when experts spill at full context, got can=%v learn=%v",
+			info.CanLearnProfile, info.LearnProfile)
+	}
+
+	// Partial VRAM share -> keep toggle visible.
+	app.localModels[0].PlanSummary.VRAMExperts = 5940
+	app.localModels[0].PlanSummary.VRAMExpertsFull = 5940
+	app.localModels[0].PlanSummary.VRAMShare = 0.58
+	info = app.GetAutoInfo(form)
+	if !info.CanLearnProfile || !info.LearnProfile {
+		t.Errorf("expected toggle visible when VRAMShare < 0.99, got can=%v learn=%v",
+			info.CanLearnProfile, info.LearnProfile)
+	}
+}
+
 func TestRealBasaltConfigCheckForSpeedModes(t *testing.T) {
 	realDir, err := filepath.Abs("..")
 	if err != nil {

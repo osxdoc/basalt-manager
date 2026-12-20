@@ -54,6 +54,8 @@ export function LoadCatalog():Promise<Array<main.CatalogItem>>;
 
 export function LoadConfigProfile(arg1:string):Promise<main.ServerConfigForm>;
 
+export function OpenBasaltBinDir():Promise<void>;
+
 export function OpenExternalURL(arg1:string):Promise<void>;
 
 export function OpenModelDoc(arg1:string):Promise<void>;

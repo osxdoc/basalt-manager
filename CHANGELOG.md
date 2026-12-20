@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to Basalt Manager are documented in this file.
+
+## [Unreleased]
+
+## [2.10.1] - 2026-12-21
+
+- **One-click Basalt onboarding for standalone EXE:** Starting `Basalt-Manager.exe` in an empty folder now offers a direct **Install Basalt here** action with live download progress, SHA-256 verification against `release.json`, automatic transition into the setup check (`basalt doctor`), an **Open bin folder** shortcut for cuBLAS DLLs, improved `uv` discovery, and working `Show log` from setup screens.
+- **Tooltips across the UI (EN & DE):** Added fast floating hover/focus tooltips for access controls, model settings, speed modes, test run, expert profile, sidebar meters, and expert options.
+- **Expert profile visibility:** Hides the `Expert profile` toggle and omits `expert-profile-save` when 100% of a model's experts already fit in VRAM.
+- **Automated release changelogs:** GitHub Releases now automatically publish the matching section from `CHANGELOG.md` via `scripts/release-notes.ps1` instead of empty auto-generated compare links.
+
+## [2.10.0] - 2026-12-20
+
+- **Live catalog reload & local model refresh:** Refresh `docs/models/models.json` straight from GitHub (`jesdga95/basalt`) and rescan local `.basalt` models without restarting.
+- **Basalt Manager self-updater:** Checks `osxdoc/basalt-manager` releases, verifies `SHA256SUMS.txt`, and updates `Basalt-Manager.exe` in place with automatic restart.
+- **Hugging Face search & direct repository downloads:** Browse all `.basalt` repositories on Hugging Face (popular/newest) or paste an `owner/repo` / URL to download individual packs directly (with community-model warning).
+- **Updated documentation & screenshots** in `README.md`.
+
+## [2.9.1] - 2026-12-20
+
+- **Automatic RAM-budget fit on RAM-guard stops:** Tracks each running model's actual RAM expert footprint from startup logs and live telemetry. When Basalt stops a request due to low/critical RAM, the manager lowers `resident-budget-gib` by the shortfall plus headroom, saves it per model in `fit_overrides`, and restarts Basalt once with the adjusted budget.
+- **Other-programs warning:** When the RAM guard reports that other programs took host memory, the manager logs a clear warning once per session instead of shrinking the model's saved RAM budget.
+- **Learned budget precedence fix:** Lowered learned `resident-budget-gib` overrides are now applied consistently even when a larger global budget is set in the form.
+
+## [2.9.0] - 2026-12-20
+
+- **Speed modes:** Choose **Balanced**, **Fast** or **Maximum** per model (shown when the model supports faster KV or drafting options).
+- **Quick tuning:** The test run now offers **Quick tuning** (~2–4 min) using `basalt-bench` to measure CPU threads, prompt CPU share and adaptive swaps on real fixtures with a confirmation check, next to the **Long-text test** for very long prompts and VRAM expert split.
+- **Smarter auto settings:** Context, parallel conversations, KV format and RAM placement are tuned to your CPU cores, GPU, RAM and Basalt's memory plan — switching KV to `nvfp4` automatically when a long context would otherwise not fit, and using Basalt's per-model VRAM reserve defaults.
+- **Bottleneck detection & reset:** Spots stale global or old probe settings that silently slow a model down and lets you clear them in one click. You can also reset learned tuning values per model under **Details**.
+- **Expert profile switch:** Toggle learned expert profiles straight from the model page for supported models.
+- **Automated Windows builds:** Release binaries and `SHA256SUMS.txt` are now built directly via GitHub Actions.
+
+## [2.8.1] - 2026-12-19
+
+- **Setup check:** When it opens, the manager lists what Basalt still needs on your PC (NVIDIA driver, cuBLAS, Python packages), before you download a model. It can set up the Python packages for you.
+- **Basalt folder:** If the exe is not in a Basalt folder, the manager says so and lets you choose the folder. Before, the model list was just empty.
+- **Clearer errors:** If Basalt's own check stops a start, you now see the real reason.
+- **Fixed:** Updating Basalt from the manager deleted cuBLAS DLLs placed in Basalt's `bin` folder. They are now kept.

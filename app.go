@@ -717,6 +717,15 @@ func (a *App) OpenModelsDir() {
 	_ = cmd.Start()
 }
 
+func (a *App) OpenBasaltBinDir() {
+	a.mu.RLock()
+	dir := filepath.Join(a.basaltDir, "bin")
+	a.mu.RUnlock()
+	_ = os.MkdirAll(dir, 0755)
+	cmd := exec.Command("explorer.exe", dir)
+	_ = cmd.Start()
+}
+
 func (a *App) OpenModelDoc(guide string) error {
 	if guide == "" {
 		return nil

@@ -2,7 +2,7 @@ import "./style.css";
 import { ADVANCED_SECTIONS, DEFAULT_ADVANCED_FORM, isAdvancedFieldModified } from "./optionsSchema.js";
 import {
   CancelDownload, CancelTune, CheckForManagerUpdates, CheckForUpdates, ChooseBasaltDir, ChooseModelsDir, DownloadModel, FetchHFFiles, GetAutoInfo,
-  GetInitialBundle, OpenExternalURL, OpenModelsDir, PreviewConfig, RefreshCatalog, ReloadLocalModels, ResetModelTuning, RunPipRequirements, CheckSetup, SaveFormState,
+  GetInitialBundle, OpenBasaltBinDir, OpenExternalURL, OpenModelsDir, PreviewConfig, RefreshCatalog, ReloadLocalModels, ResetModelTuning, RunPipRequirements, CheckSetup, SaveFormState,
   SearchHFBasaltModels, SetMonitorPort, StartBasaltUpdate, StartManagerUpdate, StartServer, StartTuneMode, StopServer,
 } from "../wailsjs/go/main/App";
 import { keptLogs, lang, switchLanguage, tr } from "./lang.js";
@@ -115,6 +115,8 @@ const NOTES = {
 // ------------------------------------------------------------------ Helpers
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+const tipAttr = (t) => (t ? ` data-tip="${esc(t)}"` : "");
+const tipLabel = (text, tip) => (tip ? `<span class="tip-lbl"${tipAttr(tip)}>${esc(text)}</span>` : esc(text));
 const num = (n) => Math.round(n).toLocaleString(tr("en-US", "de-DE"));
 const gb = (n) => `${Math.round(n)} GB`;
 const modelAt = (path) => state.models.find((m) => m.path === path);
@@ -131,6 +133,66 @@ function toast(msg) {
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, 4500);
+}
+
+let tipTarget = null;
+let tipTimer = 0;
+function hideTip() {
+  clearTimeout(tipTimer);
+  tipTimer = 0;
+  tipTarget = null;
+  const el = $("#tip");
+  if (!el) return;
+  el.classList.remove("show");
+  el.hidden = true;
+}
+function placeTip(target) {
+  const el = $("#tip");
+  if (!el || !target || !target.isConnected) return hideTip();
+  const text = target.dataset.tip;
+  if (!text) return hideTip();
+  el.textContent = text;
+  el.hidden = false;
+  const r = target.getBoundingClientRect();
+  const tr = el.getBoundingClientRect();
+  const left = Math.max(10, Math.min(window.innerWidth - tr.width - 10, r.left + r.width / 2 - tr.width / 2));
+  const above = r.top - tr.height - 8;
+  const top = above >= 8 ? above : Math.min(window.innerHeight - tr.height - 8, r.bottom + 8);
+  el.style.left = `${Math.round(left)}px`;
+  el.style.top = `${Math.round(Math.max(8, top))}px`;
+  el.classList.add("show");
+}
+function syncTip() {
+  if (!tipTarget) return;
+  if (!tipTarget.isConnected || !tipTarget.dataset.tip) return hideTip();
+  if (!$("#tip")?.hidden) placeTip(tipTarget);
+}
+function initTooltips() {
+  document.addEventListener("pointerover", (e) => {
+    const el = e.target.closest?.("[data-tip]");
+    if (!el) { if (tipTarget) hideTip(); return; }
+    if (el === tipTarget) return;
+    clearTimeout(tipTimer);
+    tipTarget = el;
+    tipTimer = setTimeout(() => placeTip(el), 180);
+  });
+  document.addEventListener("pointerout", (e) => {
+    if (tipTarget && !tipTarget.contains(e.relatedTarget)) hideTip();
+  });
+  document.addEventListener("focusin", (e) => {
+    const el = e.target.matches?.(":focus-visible") ? e.target.closest("[data-tip]") : null;
+    if (!el) return;
+    clearTimeout(tipTimer);
+    tipTarget = el;
+    placeTip(el);
+  });
+  document.addEventListener("focusout", hideTip);
+  document.addEventListener("pointerdown", hideTip);
+  document.addEventListener("scroll", hideTip, { capture: true, passive: true });
+  window.addEventListener("resize", hideTip);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hideTip();
+  });
 }
 
 function ask({ title, text = "", list = [], pre = "", ok = "OK", alt = "", cancel = tr("Cancel", "Abbrechen") }) {
@@ -263,7 +325,7 @@ function legendHTML() {
   if (!split) return "";
   const total = split.vram + split.ram + split.ssd;
   const share = (n) => { const p = n / total * 100; return n && p < 1 ? tr("under 1%", "unter 1 %") : tr(`${Math.round(p)}%`, `${Math.round(p)} %`); };
-  return `<div class="legend" title="${tr("Where the model's experts are held. VRAM is fastest, the SSD is slowest.", "Wo die Experten des Modells liegen. VRAM ist am schnellsten, die SSD am langsamsten.")}">${[["vram", "VRAM"], ["ram", "RAM"], ["ssd", "SSD"]].map(([k, l]) =>
+  return `<div class="legend"${tipAttr(tr("Where the model's experts are held. VRAM is fastest, the SSD is slowest.", "Wo die Experten des Modells liegen. VRAM ist am schnellsten, die SSD am langsamsten."))}>${[["vram", "VRAM"], ["ram", "RAM"], ["ssd", "SSD"]].map(([k, l]) =>
     `<span><i style="background:rgb(${TIERS[k]})"></i>${l} <b>${share(split[k])}</b></span>`).join("")}</div>`;
 }
 
@@ -296,14 +358,16 @@ function sideHTML() {
     return `<button class="model" data-act="pick" data-arg="${esc(m.path)}" aria-current="${state.view === "model" && m.path === state.selected}">
       <span>${esc(displayName(m))}<small>${gb(m.sizeGb)}</small></span>${label ? `<span class="state">${label}</span>` : ""}</button>`;
   }).join("");
+  const noBasalt = !state.hasBasalt;
+  const addTip = noBasalt ? tipAttr(tr("Install Basalt or choose your Basalt folder first.", "Installiere zuerst Basalt oder wähle deinen Basalt-Ordner.")) : "";
   return `${models}
-    <button data-act="view" data-arg="add" aria-current="${state.view === "add"}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 3v12M3 9h12"/></svg>${tr("Add model", "Modell hinzufügen")}</button>`;
+    <button data-act="view" data-arg="add" aria-current="${state.view === "add"}" ${noBasalt ? "disabled" : ""}${addTip}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 3v12M3 9h12"/></svg>${tr("Add model", "Modell hinzufügen")}</button>`;
 }
 
 const gbExact = (n) => n.toLocaleString(tr("en-US", "de-DE"), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-function meterHTML(label, used, total) {
+function meterHTML(label, used, total, tip = "") {
   const pct = Math.min(100, Math.max(0, used / total * 100));
-  return `<div class="meter"><div><span>${label}</span><span class="num">${gbExact(used)} / ${num(total)} GB</span></div><div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div></div>`;
+  return `<div class="meter"><div><span>${tipLabel(label, tip)}</span><span class="num">${gbExact(used)} / ${num(total)} GB</span></div><div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div></div>`;
 }
 
 // Memory, power and speed, visible in every view.
@@ -311,17 +375,17 @@ function metersHTML() {
   const hw = state.hardware, s = state.server;
   if (!hw) return "";
   const gpus = (hw.gpus?.length ? hw.gpus : [hw.gpu]).filter((g) => g?.totalMib > 0);
-  const power = (g, n) => g.powerW ? `<div class="speed"><div><span>${tr("GPU power", "GPU-Leistung")}${n}</span><span class="num">${num(parseFloat(g.powerW))} W</span></div></div>` : "";
+  const power = (g, n) => g.powerW ? `<div class="speed"><div><span>${tipLabel(tr("GPU power", "GPU-Leistung") + n, tr("Current electrical draw of the graphics card reported by nvidia-smi.", "Aktuelle Leistungsaufnahme der Grafikkarte laut nvidia-smi."))}</span><span class="num">${num(parseFloat(g.powerW))} W</span></div></div>` : "";
   let html = gpus.map((g, i) => {
     const n = gpus.length > 1 ? ` ${i + 1}` : "";
-    return meterHTML(tr("GPU memory", "Grafikspeicher") + n, g.usedMib / 1024, g.totalMib / 1024) + power(g, n);
+    return meterHTML(tr("GPU memory", "Grafikspeicher") + n, g.usedMib / 1024, g.totalMib / 1024, tr("Used and total graphics memory (VRAM). More free VRAM holds more model experts on the GPU.", "Belegter und gesamter Grafikspeicher (VRAM). Mehr freies VRAM hält mehr Modell-Experten auf der GPU.")) + power(g, n);
   }).join("");
-  if (hw.ramTotalGb > 0) html += meterHTML(tr("RAM", "Arbeitsspeicher"), hw.ramUsedGb, hw.ramTotalGb);
+  if (hw.ramTotalGb > 0) html += meterHTML(tr("RAM", "Arbeitsspeicher"), hw.ramUsedGb, hw.ramTotalGb, tr("Used and total system memory (RAM). Experts that do not fit in VRAM are kept here before falling back to the SSD.", "Belegter und gesamter Arbeitsspeicher (RAM). Experten, die nicht ins VRAM passen, liegen hier vor dem SSD-Fallback."));
   if (s.running && (s.healthState === "ready" || s.healthState === "busy")) {
     const mode = engineMode(), prompt = state.activity?.promptTokens || s.promptTokens;
     const now = mode === "read" ? tr(`reading${prompt ? ` ${num(prompt)} tokens` : ""}`, `liest${prompt ? ` ${num(prompt)} Token` : ""}`) : mode === "write" ? tr("writing", "schreibt") : state.lastSpeed || state.lastRead ? tr("waiting", "wartet") : tr("ready", "bereit");
-    const speed = (label, v) => `<div><span>${label}</span><span class="num">${v > 0 ? tr(`${num(v)} tokens/s`, `${num(v)} Token/s`) : tr("not yet", "noch offen")}</span></div>`;
-    html += `<div class="speed"><div><span>${tr("Model", "Modell")}</span><span class="num">${now}</span></div>${speed(tr("Writing", "Schreiben"), state.lastSpeed)}${speed(tr("Reading", "Lesen"), state.lastRead)}${state.activity ? `<div><span>${tr("SSD reads", "SSD liest")}</span><span class="num">${num(state.activity.diskReadMb || 0)} MB/s</span></div>` : ""}</div>`;
+    const speed = (label, v, tip) => `<div><span>${tipLabel(label, tip)}</span><span class="num">${v > 0 ? tr(`${num(v)} tokens/s`, `${num(v)} Token/s`) : tr("not yet", "noch offen")}</span></div>`;
+    html += `<div class="speed"><div><span>${tr("Model", "Modell")}</span><span class="num">${now}</span></div>${speed(tr("Writing", "Schreiben"), state.lastSpeed, tr("Generation speed (tg) in tokens per second from the last reply.", "Schreibtempo (tg) in Token pro Sekunde aus der letzten Antwort."))}${speed(tr("Reading", "Lesen"), state.lastRead, tr("Prompt processing speed (pp) in tokens per second for the last text of 500+ tokens.", "Lesetempo (pp) in Token pro Sekunde beim letzten Text ab 500 Token."))}${state.activity ? `<div><span>${tipLabel(tr("SSD reads", "SSD liest"), tr("Data currently read from the SSD for spilled experts or the n-gram table. Lower is better.", "Aktuelle Leserate von der SSD für ausgelagerte Experten oder die n-Gramm-Tabelle. Niedriger ist besser."))}</span><span class="num">${num(state.activity.diskReadMb || 0)} MB/s</span></div>` : ""}</div>`;
   }
   return html;
 }
@@ -331,11 +395,11 @@ const footHTML = () => {
   return `<button data-act="view" data-arg="settings" aria-current="${state.view === "settings"}">${tr("Settings", "Einstellungen")}${hasUpdate ? `<span class="state">Update</span>` : ""}</button>`;
 };
 
-const segHTML = (key, options, value, disabled) => `<div class="seg">${options.map(([v, text]) =>
-  `<button data-act="choose" data-arg="${key}:${v}" aria-pressed="${String(v) === String(value)}" ${disabled ? "disabled" : ""}>${esc(text)}</button>`).join("")}</div>`;
+const segHTML = (key, options, value, disabled) => `<div class="seg">${options.map(([v, text, tip]) =>
+  `<button data-act="choose" data-arg="${key}:${v}" aria-pressed="${String(v) === String(value)}" ${disabled ? "disabled" : ""}${tipAttr(tip)}>${esc(text)}</button>`).join("")}</div>`;
 
-function choiceHTML(key, label, options, value, disabled, note = "") {
-  return `<div class="choice" role="group" aria-label="${esc(label)}"><span>${esc(label)}${note ? `<small>${esc(note)}</small>` : ""}</span>${segHTML(key, options, value, disabled)}</div>`;
+function choiceHTML(key, label, options, value, disabled, note = "", tip = "") {
+  return `<div class="choice" role="group" aria-label="${esc(label)}"><span>${tipLabel(label, tip)}${note ? `<small>${esc(note)}</small>` : ""}</span>${segHTML(key, options, value, disabled)}</div>`;
 }
 
 // The key the running server accepts, or the one the next start will use.
@@ -346,8 +410,11 @@ function accessHTML(disabled) {
   const lan = Boolean(state.form.lan), key = currentKey();
   const copyBtn = (act, what) => `<button class="btn" data-act="${act}">${state.copied === what ? tr("Copied", "Kopiert") : tr("Copy", "Kopieren")}</button>`;
   const none = state.form.apiKeyFile ? tr("from file", "aus Datei") : lan ? tr("generated at start", "wird beim Start erzeugt") : tr("none", "keiner");
-  return `${choiceHTML("lan", tr("Reachable from", "Erreichbar für"), [["0", tr("This PC only", "Nur dieser PC")], ["1", tr("Home network", "Heimnetz")]], lan ? "1" : "0", disabled, lan ? tr("Binds to 0.0.0.0", "Bindet auf 0.0.0.0") : tr("Binds to 127.0.0.1", "Bindet auf 127.0.0.1"))}
-    <div class="key"><span>${tr("API key", "API-Schlüssel")}${key && state.showKey ? "" : `<small>${key ? tr("set", "gesetzt") : none}</small>`}</span>
+  return `${choiceHTML("lan", tr("Reachable from", "Erreichbar für"), [
+      ["0", tr("This PC only", "Nur dieser PC"), tr("Only apps on this PC can connect (127.0.0.1).", "Nur Programme auf diesem PC können sich verbinden (127.0.0.1).")],
+      ["1", tr("Home network", "Heimnetz"), tr("Other devices in your local network can connect (0.0.0.0). An API key is generated automatically if none is set.", "Andere Geräte im lokalen Netzwerk können sich verbinden (0.0.0.0). Falls keiner gesetzt ist, wird automatisch ein API-Schlüssel erzeugt.")],
+    ], lan ? "1" : "0", disabled, lan ? tr("Binds to 0.0.0.0", "Bindet auf 0.0.0.0") : tr("Binds to 127.0.0.1", "Bindet auf 127.0.0.1"), tr("Controls which network interfaces the API server listens on.", "Legt fest, auf welchen Netzwerkschnittstellen der API-Server lauscht."))}
+    <div class="key"><span>${tipLabel(tr("API key", "API-Schlüssel"), tr("Optional Bearer token required by API clients. Automatically created when Home network is enabled without a key.", "Optionales Bearer-Token für API-Clients. Wird bei aktiviertem Heimnetz automatisch erzeugt, falls leer."))}${key && state.showKey ? "" : `<small>${key ? tr("set", "gesetzt") : none}</small>`}</span>
       <div class="actions">${key ? `<button class="btn" data-act="showKey" aria-pressed="${state.showKey}">${state.showKey ? tr("Hide", "Verbergen") : tr("Show", "Anzeigen")}</button>${copyBtn("copyKey", "key")}` : ""}<button class="btn" data-act="changeKey" ${disabled ? "disabled" : ""}>${key ? tr("Change", "Ändern") : tr("Set", "Festlegen")}</button></div>${key && state.showKey ? `<div class="mono">${esc(key)}</div>` : ""}</div>`;
 }
 
@@ -360,10 +427,10 @@ function contextOptions(info) {
 
 function speedOptions(info) {
   const opts = [
-    ["balanced", tr("Balanced", "Ausgewogen")],
-    ["fast", tr("Fast", "Schnell")],
+    ["balanced", tr("Balanced", "Ausgewogen"), tr("Default quality and format. No extra routing or drafting shortcuts.", "Standardqualität und -format. Keine zusätzlichen Routing- oder Drafting-Abkürzungen.")],
+    ["fast", tr("Fast", "Schnell"), tr("Uses compact nvfp4 KV (or gentle route-prior where supported) for higher speed and more VRAM room.", "Nutzt kompaktes nvfp4-KV (oder sanftes route-prior) für höheres Tempo und mehr freien VRAM.")],
   ];
-  if (info.canMaxSpeedMode) opts.push(["max", tr("Maximum", "Maximum")]);
+  if (info.canMaxSpeedMode) opts.push(["max", tr("Maximum", "Maximum"), tr("Adds relaxed drafting / tail-skip or stronger route-prior for highest output speed with slight trade-offs.", "Aktiviert zusätzlich relaxed-drafting / tail-skip bzw. stärkeres route-prior für maximales Tempo.")]);
   return opts;
 }
 
@@ -390,9 +457,17 @@ function autoPanelHTML(m, phase, info) {
     ? `<p class="warn-note">${esc(info.warnings[0])}${info.warnings.length > 1 ? ` (+${info.warnings.length - 1})` : ""}</p>`
     : "";
   const busy = phase === "loading" || phase === "stopping" || (state.tune?.active && !testing);
+  const tuneTip = testing
+    ? tr("Stops the running benchmark and restores normal operation.", "Bricht den laufenden Benchmark ab und kehrt zum Normalbetrieb zurück.")
+    : tr("Benchmarks settings on this PC (quick: threads, CPU share & swaps; full: expert-cache). Only replaces a setting if it is at least 5% faster and wins a confirmation round.", "Misst Einstellungen auf diesem PC (schnell: Threads, CPU-Anteil & Swaps; voll: expert-cache). Ersetzt einen Wert nur bei mind. 5 % Gewinn und bestätigter Rückrunde.");
+  const detailsTip = tr("Shows the exact active engine settings, memory rules, and measured speeds for this model.", "Zeigt die aktuell aktiven Engine-Einstellungen, Speicherregeln und Messwerte für dieses Modell.");
+  const profileTip = info.learnProfile
+    ? tr("On: saves which experts stayed in VRAM (data/profiles/learned-*.prof) every 10 min and on exit, then starts with them next time. Great for similar recurring tasks; turn off if your topics change constantly.", "An: speichert alle 10 Min. und beim Beenden, welche Experten im VRAM lagen (data/profiles/learned-*.prof), und lädt sie beim nächsten Start. Ideal für ähnliche Themen; ausschalten bei stark wechselnden Aufgaben.")
+    : tr("Off: each restart begins with Basalt's default expert profile and adapts live during your session. Turn on if you mostly work on similar topics so restarts start faster.", "Aus: Jeder Neustart beginnt mit dem Standard-Expertenprofil und passt sich live während der Sitzung an. Einschalten bei wiederkehrenden ähnlichen Themen für schnelleren Start.");
+  const fixTip = tr("Removes old manual or legacy probe overrides that are throttling this model.", "Entfernt alte manuelle oder Probe-Einstellungen, die dieses Modell ausbremsen.");
   return `<section class="panel"><h2>${esc(title)}</h2><p aria-live="polite">${esc(text)}</p>${warnHTML}
-    <div class="actions"><button class="link strong" data-act="tune" ${busy ? "disabled" : ""}>${testing ? tr("Cancel test run", "Testlauf abbrechen") : ms ? tr("Test again", "Neu testen") : tr("Start test run", "Testlauf starten")}</button>
-    <button class="link" data-act="details">Details</button>${info.canLearnProfile ? `<button class="link" data-act="toggleLearnProfile" ${busy ? "disabled" : ""}>${info.learnProfile ? tr("Expert profile: on", "Experten-Profil: an") : tr("Expert profile: off", "Experten-Profil: aus")}</button>` : ""}${!testing && info.warnings?.length ? `<button class="link strong" data-act="fixWarnings" ${busy ? "disabled" : ""}>${tr("Clear bottlenecks", "Bremsen entfernen")}</button>` : ""}</div></section>`;
+    <div class="actions"><button class="link strong" data-act="tune" ${busy ? "disabled" : ""}${tipAttr(tuneTip)}>${testing ? tr("Cancel test run", "Testlauf abbrechen") : ms ? tr("Test again", "Neu testen") : tr("Start test run", "Testlauf starten")}</button>
+    <button class="link" data-act="details"${tipAttr(detailsTip)}>Details</button>${info.canLearnProfile ? `<button class="link" data-act="toggleLearnProfile" ${busy ? "disabled" : ""}${tipAttr(profileTip)}>${info.learnProfile ? tr("Expert profile: on", "Experten-Profil: an") : tr("Expert profile: off", "Experten-Profil: aus")}</button>` : ""}${!testing && info.warnings?.length ? `<button class="link strong" data-act="fixWarnings" ${busy ? "disabled" : ""}${tipAttr(fixTip)}>${tr("Clear bottlenecks", "Bremsen entfernen")}</button>` : ""}</div></section>`;
 }
 
 function variantText(v) {
@@ -411,8 +486,20 @@ function variantText(v) {
 
 // Shown instead of an empty page when the exe does not sit in a Basalt folder.
 function noBasaltHTML() {
-  return `<div class="page"><div class="head"><h1>${tr("Basalt not found", "Basalt nicht gefunden")}</h1><p class="lede">${tr("The manager needs the Basalt engine. Choose the folder you unpacked Basalt into; it holds the folders bin, serve and docs.", "Der Manager braucht die Engine Basalt. Wähle den Ordner, in den du Basalt entpackt hast. Darin liegen die Ordner bin, serve und docs.")}</p></div>
-      <div class="actions"><button class="btn primary" data-act="basaltDir">${tr("Choose Basalt folder", "Basalt-Ordner wählen")}</button><button class="btn" data-act="open" data-arg="https://github.com/jesdga95/basalt/releases/latest">${tr("Get Basalt", "Basalt herunterladen")}</button></div></div>`;
+  const u = state.update, r = state.release;
+  const busy = Boolean(u?.active);
+  const installLabel = r?.asset
+    ? tr(`Install Basalt ${r.tagName} (${num(r.asset.size / 1e6)} MB)`, `Basalt ${r.tagName} hier installieren (${num(r.asset.size / 1e6)} MB)`)
+    : tr("Install Basalt here", "Basalt hier installieren");
+  const progressHTML = busy
+    ? `<section class="panel"><p aria-live="polite"><strong>${esc(u.stage || tr("Installing Basalt …", "Installiere Basalt …"))}</strong> (${Math.round(u.percent || 0)}%)</p><div class="bar"><i style="width:${Math.round(u.percent || 0)}%"></i></div></section>`
+    : "";
+  const errorHTML = u?.error && !busy
+    ? `<section class="problem" role="alert"><p><strong>${tr("Installation failed.", "Installation fehlgeschlagen.")}</strong> ${esc(u.error)}</p></section>`
+    : "";
+  return `<div class="page"><div class="head"><h1>${tr("Basalt not found", "Basalt nicht gefunden")}</h1><p class="lede">${tr(`The manager can download and install the latest Basalt engine directly into ${state.basaltDir}, or you can choose a folder where you already unpacked Basalt.`, `Der Manager kann die neueste Basalt-Engine direkt in ${state.basaltDir} herunterladen und installieren – oder du wählst einen Ordner, in den du Basalt bereits entpackt hast.`)}</p></div>
+      ${progressHTML}${errorHTML}
+      <div class="actions"><button class="btn primary" data-act="installBasalt" ${busy ? "disabled" : ""}>${busy ? tr("Installing …", "Wird installiert …") : esc(installLabel)}</button><button class="btn" data-act="basaltDir" ${busy ? "disabled" : ""}>${tr("Choose Basalt folder", "Basalt-Ordner wählen")}</button><button class="link" data-act="open" data-arg="https://github.com/jesdga95/basalt/releases/latest">${tr("GitHub releases", "GitHub-Releases")}</button><button class="link" data-act="log">${tr("Show log", "Protokoll anzeigen")}</button></div></div>`;
 }
 
 // What `basalt doctor` misses on this PC, shown before the user downloads a model.
@@ -420,7 +507,7 @@ const setupOpen = () => state.setup.length > 0 && !state.running && !state.start
 function setupHTML() {
   const rows = state.setup.map((i) => `<div class="row"><div class="text"><div class="name">${esc(i.title)}</div><div class="muted">${esc(i.detail)}</div></div>${
     i.action === "python" ? `<button class="btn primary" data-act="setupPython" ${state.settingUp ? "disabled" : ""}>${state.settingUp ? tr("Setting up", "Richtet ein") : tr("Set up", "Einrichten")}</button>`
-      : i.link ? `<button class="btn" data-act="open" data-arg="${esc(i.link)}">${tr("Open page", "Seite öffnen")}</button>` : ""}</div>`).join("");
+      : `${i.id === "cublas" ? `<button class="link" data-act="openBin">${tr("Open bin folder", "bin-Ordner öffnen")}</button>` : ""}${i.link ? `<button class="btn" data-act="open" data-arg="${esc(i.link)}">${tr("Open page", "Seite öffnen")}</button>` : ""}`}</div>`).join("");
   return `<div class="page"><div class="head"><h1>${tr("Almost ready", "Fast fertig")}</h1><p class="lede">${tr("Basalt still needs the following on this PC before it can run a model.", "Damit Basalt ein Modell starten kann, fehlt auf diesem PC noch Folgendes.")}</p></div>
       <div class="rows">${rows}</div>
       <div class="actions"><button class="btn primary" data-act="setupCheck" ${state.settingUp ? "disabled" : ""}>${tr("Check again", "Erneut prüfen")}</button><button class="btn outline" data-act="log">${tr("Show log", "Protokoll anzeigen")}</button><button class="link" data-act="setupSkip">${tr("Continue anyway", "Trotzdem weiter")}</button></div></div>`;
@@ -453,17 +540,20 @@ function modelHTML() {
       ${state.lanAddress ? `<div class="row"><span>${tr("Home network", "Im Heimnetz")}</span><span class="mono">${esc(state.lanAddress)}</span><button class="btn" data-act="copyLan">${state.copied === "lan" ? tr("Copied", "Kopiert") : tr("Copy", "Kopieren")}</button></div>` : ""}</section>` : ""}
     <section class="choices" aria-label="${tr("Access", "Zugriff")}">${accessHTML(busy || phase === "stopping")}</section>
     ${info && !info.maxContext ? `<p class="lede">${esc(info.error)}</p>` : info ? `<section class="choices" aria-label="${tr("Settings for this model", "Einstellungen für dieses Modell")}">
-      ${choiceHTML("maxContext", tr("Context", "Kontext"), contextOptions(info), info.maxContext, busy, info.contextHint || "")}
-      ${info.canMultiSlot ? choiceHTML("slots", tr("Parallel conversations", "Gespräche gleichzeitig"), [...new Set([1, 2, 4, info.slots])].sort((a, b) => a - b).map((v) => [v, v]), info.slots, busy, info.slotsHint || "") : ""}
-      ${info.canVision ? choiceHTML("vision", tr("Understand pictures", "Bilder verstehen"), [["off", tr("Off", "Aus")], ["dynamic", tr("On", "An")]], info.vision ? "dynamic" : "off", busy) : ""}
-      ${info.canSpeedMode ? choiceHTML("speedMode", tr("Speed", "Tempo"), speedOptions(info), info.speedMode || "balanced", busy, info.speedHint || "") : ""}
+      ${choiceHTML("maxContext", tr("Context", "Kontext"), contextOptions(info), info.maxContext, busy, info.contextHint || "", tr("Maximum conversation length in tokens. Larger context needs more VRAM, leaving less room for model experts.", "Maximale Gesprächslänge in Token. Mehr Kontext braucht mehr VRAM und lässt weniger Platz für Modell-Experten."))}
+      ${info.canMultiSlot ? choiceHTML("slots", tr("Parallel conversations", "Gespräche gleichzeitig"), [...new Set([1, 2, 4, info.slots])].sort((a, b) => a - b).map((v) => [v, v]), info.slots, busy, info.slotsHint || "", tr("How many requests can run at the same time. More slots use extra VRAM and RAM.", "Wie viele Anfragen gleichzeitig laufen können. Mehr Slots belegen zusätzliches VRAM und RAM.")) : ""}
+      ${info.canVision ? choiceHTML("vision", tr("Understand pictures", "Bilder verstehen"), [
+          ["off", tr("Off", "Aus"), tr("Vision encoder stays unloaded to save memory.", "Bild-Encoder bleibt entladen, um Speicher zu sparen.")],
+          ["dynamic", tr("On", "An"), tr("Loads the vision encoder on demand only when an image or video is sent.", "Lädt den Bild-Encoder dynamisch erst, wenn ein Bild oder Video gesendet wird.")],
+        ], info.vision ? "dynamic" : "off", busy, "", tr("Enables reading images (and video where supported) via the dynamic encoder.", "Aktiviert das Verstehen von Bildern (und ggf. Videos) über den dynamischen Encoder.")) : ""}
+      ${info.canSpeedMode ? choiceHTML("speedMode", tr("Speed", "Tempo"), speedOptions(info), info.speedMode || "balanced", busy, info.speedHint || "", tr("Chooses the trade-off between maximum quality and higher speed using model-specific options.", "Wählt die Balance zwischen maximaler Qualität und höherem Tempo über modellspezifische Optionen.")) : ""}
       ${phase === "running" && state.dirty ? `<div class="restart"><span>${tr("Takes effect after a restart.", "Gilt erst nach einem Neustart.")}</span><button class="btn primary" data-act="restart">${tr("Restart", "Neu starten")}</button></div>` : ""}
     </section>${autoPanelHTML(m, phase, info)}` : ""}
   </div>
   <div class="aside"><div class="columns"><canvas id="field" aria-hidden="true"></canvas>
-    <button class="power ${phase === "running" ? "on" : phase === "idle" ? "" : "busy"}" data-act="power" ${phase === "stopping" || (state.tune?.active && phase !== "testing") ? "disabled" : ""}>${label}</button></div>
-    ${phase === "running" ? `${legendHTML()}<div class="actions"><button class="btn primary" data-act="chat">${tr("Open chat", "Chat öffnen")}</button><button class="btn outline" data-act="view" data-arg="live">${tr("Live view", "Live-Ansicht")}</button></div>` : ""}
-    <div class="actions links">${fieldReduced() ? "" : `<button class="link" data-act="pauseField">${fieldPaused() ? tr("Resume animation", "Animation fortsetzen") : tr("Pause animation", "Animation anhalten")}</button>`}<button class="link" data-act="log">${tr("Show log", "Protokoll anzeigen")}</button></div></div></div>`;
+    <button class="power ${phase === "running" ? "on" : phase === "idle" ? "" : "busy"}" data-act="power" ${phase === "stopping" || (state.tune?.active && phase !== "testing") ? "disabled" : ""}${tipAttr(phase === "running" ? tr("Stops the Basalt server and frees VRAM and RAM.", "Stoppt den Basalt-Server und gibt VRAM und RAM wieder frei.") : phase === "loading" || phase === "testing" ? tr("Cancels the current start or test run.", "Bricht den aktuellen Start oder Testlauf ab.") : tr("Starts the Basalt server with this model and its active settings.", "Startet den Basalt-Server mit diesem Modell und den aktiven Einstellungen."))}>${label}</button></div>
+    ${phase === "running" ? `${legendHTML()}<div class="actions"><button class="btn primary" data-act="chat"${tipAttr(tr("Opens Basalt's built-in chat page in your browser.", "Öffnet die eingebaute Basalt-Chatseite im Browser."))}>${tr("Open chat", "Chat öffnen")}</button><button class="btn outline" data-act="view" data-arg="live"${tipAttr(tr("Shows live GPU/expert utilization and recent API requests inside the manager.", "Zeigt Live-Auslastung, Experten-Verteilung und API-Anfragen direkt im Manager."))}>${tr("Live view", "Live-Ansicht")}</button></div>` : ""}
+    <div class="actions links">${fieldReduced() ? "" : `<button class="link" data-act="pauseField"${tipAttr(tr("Pauses or resumes the CPU-drawn column animation around the button.", "Pausiert oder startet die CPU-gezeichnete Animation rund um den Button."))}>${fieldPaused() ? tr("Resume animation", "Animation fortsetzen") : tr("Pause animation", "Animation anhalten")}</button>`}<button class="link" data-act="log"${tipAttr(tr("Shows the live output and messages from basalt.exe.", "Zeigt die Live-Ausgaben und Meldungen von basalt.exe."))}>${tr("Show log", "Protokoll anzeigen")}</button></div></div></div>`;
 }
 
 function downloadBarHTML(d) {
@@ -543,21 +633,23 @@ function addHTML() {
     <button class="link strong" style="align-self:flex-start" data-act="showAll">${state.showAll ? tr("Show only models that fit", "Nur passende zeigen") : tr("Also show models that do not fit well", "Auch Modelle zeigen, die nicht gut passen")}</button></div>`;
 }
 
-const switchHTML = (key, label, note, on) => `<div class="row"><div class="text"><div class="name">${esc(label)}</div><div class="muted">${esc(note)}</div></div>
-  <button class="switch" role="switch" aria-checked="${on}" aria-label="${esc(label)}" data-act="toggle" data-arg="${key}"><span><i></i></span></button></div>`;
+const switchHTML = (key, label, note, on, tip = "") => `<div class="row"><div class="text"><div class="name">${tipLabel(label, tip)}</div><div class="muted">${esc(note)}</div></div>
+  <button class="switch" role="switch" aria-checked="${on}" aria-label="${esc(label)}" data-act="toggle" data-arg="${key}"${tipAttr(tip)}><span><i></i></span></button></div>`;
 
 function updateRow() {
   const r = state.release, u = state.update;
   let note = tr("Updates keep your models and settings.", "Modelle und Einstellungen bleiben bei Updates erhalten.");
   let button = `<button class="btn" data-act="checkUpdate" ${state.checking ? "disabled" : ""}>${state.checking ? tr("Checking …", "Wird geprüft …") : tr("Check for updates", "Nach Updates suchen")}</button>`;
-  if (!state.hasBasalt) {
-    note = tr("Choose the Basalt folder first.", "Wähle zuerst den Basalt-Ordner.");
-    button = "";
-  } else if (u?.active) {
+  if (u?.active) {
     note = tr(`${u.stage} ${Math.round(u.percent || 0)}%`, `${u.stage} ${Math.round(u.percent || 0)} %`);
     button = "";
-  } else if (u?.error) note = tr(`Update failed: ${u.error}`, `Update fehlgeschlagen: ${u.error}`);
-  else if (r?.error) note = tr(`Could not check for updates: ${r.error}`, `Updates konnten nicht geprüft werden: ${r.error}`);
+  } else if (u?.error) {
+    note = tr(`Update failed: ${u.error}`, `Update fehlgeschlagen: ${u.error}`);
+    if (!state.hasBasalt) button = `<button class="btn primary" data-act="installBasalt">${tr("Install Basalt here", "Basalt hier installieren")}</button>`;
+  } else if (!state.hasBasalt) {
+    note = tr("Install Basalt into the manager folder or choose an existing folder.", "Installiere Basalt in den Manager-Ordner oder wähle einen vorhandenen Ordner.");
+    button = `<button class="btn primary" data-act="installBasalt">${tr("Install Basalt here", "Basalt hier installieren")}</button>`;
+  } else if (r?.error) note = tr(`Could not check for updates: ${r.error}`, `Updates konnten nicht geprüft werden: ${r.error}`);
   else if (r?.isNewer && r.asset) {
     note = tr(`${r.tagName} is available.`, `${r.tagName} ist verfügbar.`);
     button = `<button class="link" data-act="open" data-arg="${esc(r.htmlUrl)}">${tr("What's new?", "Was ist neu?")}</button><button class="btn primary" data-act="update">${tr("Update", "Aktualisieren")}</button>`;
@@ -609,7 +701,7 @@ function optionsHTML() {
   const q = state.query.trim().toLowerCase();
   const list = ALL_FIELDS.filter((f) => f.key === state.editing || (q ? `${f.label} ${f.flag} ${f.key}`.toLowerCase().includes(q) : fieldIsSet(f)));
   if (!list.length) return `<p class="muted">${q ? tr("No option with this name.", "Keine Option mit diesem Namen.") : tr("You have not set anything yourself. Everything is automatic.", "Du hast nichts selbst gesetzt. Alles läuft automatisch.")}</p>`;
-  return `<ul class="options">${list.map((f) => `<li><div class="option"><span class="name">${esc(f.label)}</span><span class="value">${esc(fieldValue(f))}</span>
+  return `<ul class="options">${list.map((f) => `<li><div class="option"><span class="name">${tipLabel(f.label, [f.hint, f.flag].filter(Boolean).join(" · "))}</span><span class="value">${esc(fieldValue(f))}</span>
     <button class="link" data-act="edit" data-arg="${f.key}">${tr("Change", "Ändern")}</button>
     <button class="link" data-act="reset" data-arg="${f.key}" ${fieldIsSet(f) ? "" : "disabled"}>${tr("Reset", "Zurücksetzen")}</button></div>${state.editing === f.key ? editorHTML(f) : ""}</li>`).join("")}</ul>`;
 }
@@ -618,7 +710,7 @@ function optionsHTML() {
 function settingsHTML() {
   return `<div class="page"><h1>${tr("Settings", "Einstellungen")}</h1><div class="rows">
     <section class="choices access" aria-label="${tr("Access", "Zugriff")}">${accessHTML(false)}<p class="muted">${tr("Applies to all models from the next start.", "Gilt für alle Modelle ab dem nächsten Start.")}</p></section>
-    ${switchHTML("idle", tr("Free graphics memory when idle", "Grafikspeicher bei Pausen freigeben"), tr("After 10 minutes without a request, for example for gaming.", "Nach 10 Minuten ohne Anfrage, zum Beispiel zum Spielen."), state.form.idleUnload > 0)}
+    ${switchHTML("idle", tr("Free graphics memory when idle", "Grafikspeicher bei Pausen freigeben"), tr("After 10 minutes without a request, for example for gaming.", "Nach 10 Minuten ohne Anfrage, zum Beispiel zum Spielen."), state.form.idleUnload > 0, tr("Unloads model weights from VRAM after 10 minutes of inactivity. The next request reloads the model automatically.", "Entlädt die Modellgewichte nach 10 Minuten Inaktivität aus dem VRAM. Die nächste Anfrage lädt es automatisch neu."))}
     <div class="row"><div class="text"><div class="name">${tr("Language", "Sprache")}</div></div>${segHTML("lang", [["en", "English"], ["de", "Deutsch"]], lang, state.starting || state.stopping || state.tune?.active || state.update?.active || state.managerUpdate?.active)}</div>
     <div class="row"><div class="text"><div class="name">${tr("Models folder", "Modellordner")}</div><div class="muted">${esc(state.modelsDir)}</div></div><button class="link" data-act="reloadModels" ${state.reloadingModels ? "disabled" : ""}>${state.reloadingModels ? tr("Reloading …", "Lädt neu …") : tr("Reload", "Neu laden")}</button><button class="link" data-act="openModels">${tr("Open", "Öffnen")}</button><button class="btn" data-act="modelsDir">${tr("Change", "Ändern")}</button></div>
     <div class="row"><div class="text"><div class="name">${tr("Basalt folder", "Basalt-Ordner")}</div><div class="muted">${esc(state.basaltDir)}</div></div><button class="btn" data-act="basaltDir">${tr("Change", "Ändern")}</button></div>
@@ -628,7 +720,7 @@ function settingsHTML() {
 
 const EXPERT_SHELL = `<section class="expert page"><h2>${tr("For experts", "Für Experten")}</h2><label for="opt-search" class="muted">${tr("Search for any Basalt option to change it. Without a search you only see what you set yourself. Changes apply to all models from the next start.", "Jede Basalt-Option per Suche ändern. Ohne Suche siehst du nur, was du selbst gesetzt hast. Änderungen gelten für alle Modelle ab dem nächsten Start.")}</label>
   <input id="opt-search" class="field" type="text" placeholder="${tr("Search options, for example temperature", "Option suchen, zum Beispiel Temperature")}" autocomplete="off"><div id="options"></div>
-  <button class="link strong" style="align-self:flex-start" data-act="preview">${tr("Show finished configuration", "Fertige Konfiguration anzeigen")}</button></section>`;
+  <button class="link strong" style="align-self:flex-start" data-act="preview"${tipAttr(tr("Shows the complete JSON configuration passed to basalt.exe serve.", "Zeigt die fertige JSON-Konfiguration, die an basalt.exe serve übergeben wird."))}>${tr("Show finished configuration", "Fertige Konfiguration anzeigen")}</button></section>`;
 
 // ------------------------------------------------------------------ Rendering
 const drawn = new Map();
@@ -677,10 +769,11 @@ function render() {
   if (shown) { setField(fieldState(shown)); paintField(); }
   $("#expert").hidden = state.view !== "settings";
   if (state.view === "settings" && !document.activeElement?.id?.startsWith("edit-")) draw("#options", optionsHTML());
-  const log = state.view === "model" && state.logOpen; // the log takes the page's place, so the page never grows
+  const log = state.logOpen && state.view !== "live"; // the log takes the page's place, so the page never grows
   $("#log").hidden = !log;
   $("#view").hidden = log;
   draw("#log-head", `<h2>${tr("Log", "Protokoll")}</h2><button class="btn" data-act="copyLog">${state.copied === "log" ? tr("Copied", "Kopiert") : tr("Copy", "Kopieren")}</button><button class="btn primary" data-act="log">${tr("Close", "Schließen")}</button>`);
+  syncTip();
 }
 
 function addLog(entry) {
@@ -1006,6 +1099,18 @@ const actions = {
     const dir = await ChooseModelsDir();
     if (dir) { state.modelsDir = dir; setModels(await ReloadLocalModels()); }
   },
+  openBin: () => OpenBasaltBinDir(),
+  async installBasalt() {
+    state.update = { active: true, stage: tr("Checking latest Basalt release …", "Suche neuestes Basalt-Release …"), percent: 1 };
+    render();
+    try {
+      await StartBasaltUpdate();
+    } catch (err) {
+      state.update = { active: false, error: String(err) };
+      render();
+      toast(String(err));
+    }
+  },
   async setupPython() {
     state.settingUp = true;
     render();
@@ -1208,9 +1313,18 @@ function subscribe() {
     state.update = p;
     render();
     if (!p.done) return;
+    const wasFresh = !state.hasBasalt;
     state.release = null;
-    toast(tr(`Basalt is now at ${p.tag}.`, `Basalt ist jetzt auf ${p.tag}.`));
-    if (p.reqChanged && await ask({ title: tr("Update add-on packages?", "Zusatzpakete aktualisieren?"), text: tr("This Basalt version needs new Python packages for its tools.", "Diese Basalt-Version braucht neue Python-Pakete für ihre Werkzeuge."), ok: tr("Update", "Aktualisieren"), cancel: tr("Later", "Später") })) RunPipRequirements();
+    await loadBundle();
+    await checkSetup();
+    toast(wasFresh
+      ? tr(`Basalt ${p.tag} installed.`, `Basalt ${p.tag} wurde installiert.`)
+      : tr(`Basalt is now at ${p.tag}.`, `Basalt ist jetzt auf ${p.tag}.`));
+    if (!wasFresh && p.reqChanged && !state.setup.some((i) => i.id === "python") && await ask({ title: tr("Update add-on packages?", "Zusatzpakete aktualisieren?"), text: tr("This Basalt version needs new Python packages for its tools.", "Diese Basalt-Version braucht neue Python-Pakete für ihre Werkzeuge."), ok: tr("Update", "Aktualisieren"), cancel: tr("Later", "Später") })) {
+      state.settingUp = true;
+      render();
+      try { await RunPipRequirements(); } catch (err) { state.settingUp = false; render(); toast(String(err)); }
+    }
   });
   EventsOn("manager:update:progress", (p) => {
     state.managerUpdate = p;
@@ -1258,11 +1372,12 @@ async function loadBundle() {
 }
 
 async function init() {
-  $("#app").innerHTML = `<div class="shell"><nav class="side" aria-label="${tr("Models", "Modelle")}"><div class="brand">${MARK}<div class="brand-text"><span>Basalt</span><small id="brand-ver"></small></div><button class="icon-btn" id="btn-reload-models" data-act="reloadModels" title="${tr("Reload local models", "Lokale Modelle neu laden")}" aria-label="${tr("Reload local models", "Lokale Modelle neu laden")}">${REFRESH_ICON}</button></div><div id="models"></div><div id="meters"></div><div id="foot"></div></nav>
+  $("#app").innerHTML = `<div class="shell"><nav class="side" aria-label="${tr("Models", "Modelle")}"><div class="brand">${MARK}<div class="brand-text"><span>Basalt</span><small id="brand-ver"></small></div><button class="icon-btn" id="btn-reload-models" data-act="reloadModels"${tipAttr(tr("Reload local models", "Lokale Modelle neu laden"))} aria-label="${tr("Reload local models", "Lokale Modelle neu laden")}">${REFRESH_ICON}</button></div><div id="models"></div><div id="meters"></div><div id="foot"></div></nav>
     <main id="main" class="main"><div id="view"></div><div id="expert" hidden>${EXPERT_SHELL}</div>
       <section id="log" class="log"><div id="log-head" class="actions"></div><div id="log-box" class="log-box"></div></section></main>
     <section id="live" class="live" hidden><header><div id="live-tabs" class="seg"></div><button class="btn" data-act="view" data-arg="model">${tr("Back", "Zurück")}</button></header><iframe id="live-frame" title="${tr("Live view", "Live-Ansicht")}"></iframe></section></div>
-    <dialog id="dialog"></dialog><div id="toast" class="toast" role="status" hidden></div>`;
+    <dialog id="dialog"></dialog><div id="toast" class="toast" role="status" hidden></div><div id="tip" class="tip" role="tooltip" hidden></div>`;
+  initTooltips();
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-act]");
     if (b && !b.disabled) actions[b.dataset.act](b.dataset.arg ?? "");

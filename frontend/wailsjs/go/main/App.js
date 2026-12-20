@@ -106,6 +106,10 @@ export function LoadConfigProfile(arg1) {
   return window['go']['main']['App']['LoadConfigProfile'](arg1);
 }
 
+export function OpenBasaltBinDir() {
+  return window['go']['main']['App']['OpenBasaltBinDir']();
+}
+
 export function OpenExternalURL(arg1) {
   return window['go']['main']['App']['OpenExternalURL'](arg1);
 }

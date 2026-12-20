@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -78,11 +80,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:GITHUB_REF_NAME
+          & .\scripts\release-notes.ps1 -Tag $tag -OutFile build/bin/RELEASE_NOTES.md
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag build/bin/Basalt-Manager.exe build/bin/SHA256SUMS.txt --clobber
+            gh release edit $tag --title "Basalt Manager $tag" --notes-file build/bin/RELEASE_NOTES.md
           } else {
             gh release create $tag build/bin/Basalt-Manager.exe build/bin/SHA256SUMS.txt `
               --title "Basalt Manager $tag" `
-              --generate-notes
+              --notes-file build/bin/RELEASE_NOTES.md
           }

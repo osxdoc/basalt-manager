@@ -376,6 +376,18 @@ func speedHintFor(m LocalModel, mode string) string {
 	return ""
 }
 
+// hasSpilledExperts reports whether at least some experts sit outside VRAM
+// (at start or once context fills). Returns true when no GPU plan is known yet.
+func hasSpilledExperts(m LocalModel) bool {
+	if m.PlanSummary == nil || m.PlanSummary.TotalExperts == 0 {
+		return true
+	}
+	if m.PlanSummary.VRAMShare < 0.99 {
+		return true
+	}
+	return m.PlanSummary.VRAMExpertsFull > 0 && m.PlanSummary.VRAMExpertsFull < m.PlanSummary.TotalExperts
+}
+
 // GetAutoInfo describes what a start of the form's model would use. It reads the
 // values from the config that would be written, so it cannot drift from it.
 func (a *App) GetAutoInfo(form ServerConfigForm) AutoInfo {
@@ -391,18 +403,20 @@ func (a *App) GetAutoInfo(form ServerConfigForm) AutoInfo {
 	preferCompact := ov.SpeedMode == "fast" || ov.SpeedMode == "max"
 	_, autoSwitchedKV := m.BestKVForContext(form.KV, preferCompact, form.MaxContext)
 
+	canLearn := m.SupportsAdaptive && hasSpilledExperts(m)
+
 	info := AutoInfo{
 		FileName:        m.FileName,
 		MaxContext:      form.MaxContext,
 		Slots:           form.Slots,
 		Vision:          !strings.EqualFold(form.Vision, "off"),
 		SpeedMode:       normalizeSpeedMode(ov.SpeedMode),
-		LearnProfile:    ov.LearnProfile && m.SupportsAdaptive,
+		LearnProfile:    ov.LearnProfile && canLearn,
 		CanVision:       m.SupportsVision,
 		CanMultiSlot:    m.SupportsMultiSlot,
 		CanSpeedMode:    canFast,
 		CanMaxSpeedMode: canMax,
-		CanLearnProfile: m.SupportsAdaptive,
+		CanLearnProfile: canLearn,
 		MaxContextCap:   m.MaxContextCap,
 		LargerThanRAM:   isLargerThanRAM(m, hw),
 		TightRAM:        isTightRAM(m, hw),
