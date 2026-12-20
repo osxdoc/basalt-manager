@@ -256,40 +256,6 @@ export namespace main {
 	        this.installed = source["installed"];
 	    }
 	}
-	export class ConfigPreview {
-	    json: string;
-	    cliArgs: string[];
-	
-	    static createFrom(source: any = {}) {
-	        return new ConfigPreview(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.json = source["json"];
-	        this.cliArgs = source["cliArgs"];
-	    }
-	}
-	export class ConfigProfileSummary {
-	    name: string;
-	    path: string;
-	    isDefault: boolean;
-	    modelCount: number;
-	    updatedAt: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new ConfigProfileSummary(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.name = source["name"];
-	        this.path = source["path"];
-	        this.isDefault = source["isDefault"];
-	        this.modelCount = source["modelCount"];
-	        this.updatedAt = source["updatedAt"];
-	    }
-	}
 	export class ContextLimitInfo {
 	    starts: number;
 	    fits: number;
@@ -303,90 +269,6 @@ export namespace main {
 	        this.starts = source["starts"];
 	        this.fits = source["fits"];
 	    }
-	}
-	export class GPUInfo {
-	    name: string;
-	    freeMib: number;
-	    totalMib: number;
-	    usedMib: number;
-	    tempC: number;
-	    powerW: string;
-	    utilPct: number;
-	    hasNvidia: boolean;
-	
-	    static createFrom(source: any = {}) {
-	        return new GPUInfo(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.name = source["name"];
-	        this.freeMib = source["freeMib"];
-	        this.totalMib = source["totalMib"];
-	        this.usedMib = source["usedMib"];
-	        this.tempC = source["tempC"];
-	        this.powerW = source["powerW"];
-	        this.utilPct = source["utilPct"];
-	        this.hasNvidia = source["hasNvidia"];
-	    }
-	}
-	export class HFFile {
-	    path: string;
-	    sizeBytes: number;
-	    sizeLabel: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new HFFile(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.path = source["path"];
-	        this.sizeBytes = source["sizeBytes"];
-	        this.sizeLabel = source["sizeLabel"];
-	    }
-	}
-	export class HardwareInfo {
-	    gpu: GPUInfo;
-	    gpus?: GPUInfo[];
-	    ramFreeGb: number;
-	    ramTotalGb: number;
-	    ramUsedGb: number;
-	    cpuCores?: number;
-	    cpuLogical?: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new HardwareInfo(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.gpu = this.convertValues(source["gpu"], GPUInfo);
-	        this.gpus = this.convertValues(source["gpus"], GPUInfo);
-	        this.ramFreeGb = source["ramFreeGb"];
-	        this.ramTotalGb = source["ramTotalGb"];
-	        this.ramUsedGb = source["ramUsedGb"];
-	        this.cpuCores = source["cpuCores"];
-	        this.cpuLogical = source["cpuLogical"];
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
 	}
 	export class ModelPlanSummary {
 	    verdict: string;
@@ -492,6 +374,191 @@ export namespace main {
 	        this.maxContextCap = source["maxContextCap"];
 	        this.planSummary = this.convertValues(source["planSummary"], ModelPlanSummary);
 	        this.planRaw = source["planRaw"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class CatalogRefreshResult {
+	    catalog: CatalogItem[];
+	    localModels: LocalModel[];
+	    online: boolean;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CatalogRefreshResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.catalog = this.convertValues(source["catalog"], CatalogItem);
+	        this.localModels = this.convertValues(source["localModels"], LocalModel);
+	        this.online = source["online"];
+	        this.error = source["error"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ConfigPreview {
+	    json: string;
+	    cliArgs: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ConfigPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.json = source["json"];
+	        this.cliArgs = source["cliArgs"];
+	    }
+	}
+	export class ConfigProfileSummary {
+	    name: string;
+	    path: string;
+	    isDefault: boolean;
+	    modelCount: number;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConfigProfileSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.path = source["path"];
+	        this.isDefault = source["isDefault"];
+	        this.modelCount = source["modelCount"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	}
+	
+	export class GPUInfo {
+	    name: string;
+	    freeMib: number;
+	    totalMib: number;
+	    usedMib: number;
+	    tempC: number;
+	    powerW: string;
+	    utilPct: number;
+	    hasNvidia: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new GPUInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.freeMib = source["freeMib"];
+	        this.totalMib = source["totalMib"];
+	        this.usedMib = source["usedMib"];
+	        this.tempC = source["tempC"];
+	        this.powerW = source["powerW"];
+	        this.utilPct = source["utilPct"];
+	        this.hasNvidia = source["hasNvidia"];
+	    }
+	}
+	export class HFFile {
+	    path: string;
+	    fileName: string;
+	    sizeBytes: number;
+	    sizeLabel: string;
+	    installed: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new HFFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.fileName = source["fileName"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.sizeLabel = source["sizeLabel"];
+	        this.installed = source["installed"];
+	    }
+	}
+	export class HFRepoSummary {
+	    repoId: string;
+	    author: string;
+	    name: string;
+	    downloads: number;
+	    likes: number;
+	    lastModified: string;
+	    basaltCount: number;
+	    url: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new HFRepoSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.repoId = source["repoId"];
+	        this.author = source["author"];
+	        this.name = source["name"];
+	        this.downloads = source["downloads"];
+	        this.likes = source["likes"];
+	        this.lastModified = source["lastModified"];
+	        this.basaltCount = source["basaltCount"];
+	        this.url = source["url"];
+	    }
+	}
+	export class HardwareInfo {
+	    gpu: GPUInfo;
+	    gpus?: GPUInfo[];
+	    ramFreeGb: number;
+	    ramTotalGb: number;
+	    ramUsedGb: number;
+	    cpuCores?: number;
+	    cpuLogical?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new HardwareInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.gpu = this.convertValues(source["gpu"], GPUInfo);
+	        this.gpus = this.convertValues(source["gpus"], GPUInfo);
+	        this.ramFreeGb = source["ramFreeGb"];
+	        this.ramTotalGb = source["ramTotalGb"];
+	        this.ramUsedGb = source["ramUsedGb"];
+	        this.cpuCores = source["cpuCores"];
+	        this.cpuLogical = source["cpuLogical"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -997,6 +1064,70 @@ export namespace main {
 		}
 	}
 	
+	export class ReleaseAsset {
+	    name: string;
+	    size: number;
+	    browser_download_url: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ReleaseAsset(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.size = source["size"];
+	        this.browser_download_url = source["browser_download_url"];
+	    }
+	}
+	export class ManagerReleaseInfo {
+	    tagName: string;
+	    name: string;
+	    body: string;
+	    publishedAt: string;
+	    htmlUrl: string;
+	    exeAsset?: ReleaseAsset;
+	    checksumsAsset?: ReleaseAsset;
+	    installedVersion: string;
+	    isNewer: boolean;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagerReleaseInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.tagName = source["tagName"];
+	        this.name = source["name"];
+	        this.body = source["body"];
+	        this.publishedAt = source["publishedAt"];
+	        this.htmlUrl = source["htmlUrl"];
+	        this.exeAsset = this.convertValues(source["exeAsset"], ReleaseAsset);
+	        this.checksumsAsset = this.convertValues(source["checksumsAsset"], ReleaseAsset);
+	        this.installedVersion = source["installedVersion"];
+	        this.isNewer = source["isNewer"];
+	        this.error = source["error"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	
 	
 	
@@ -1048,22 +1179,7 @@ export namespace main {
 		    return a;
 		}
 	}
-	export class ReleaseAsset {
-	    name: string;
-	    size: number;
-	    browser_download_url: string;
 	
-	    static createFrom(source: any = {}) {
-	        return new ReleaseAsset(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.name = source["name"];
-	        this.size = source["size"];
-	        this.browser_download_url = source["browser_download_url"];
-	    }
-	}
 	export class ReleaseInfo {
 	    tagName: string;
 	    name: string;

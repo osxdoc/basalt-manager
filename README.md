@@ -2,7 +2,7 @@
 
 A Windows desktop app for the [Basalt](https://github.com/jesdga95/basalt) inference engine: pick a model, start it, done.
 
-![The model page of Basalt Manager](docs/screenshot.png)
+![Running Qwen4 35B A3B in Basalt Manager with live expert visualization](docs/screenshot.png)
 
 > This is a community project and not an official part of Basalt.
 
@@ -11,10 +11,33 @@ A Windows desktop app for the [Basalt](https://github.com/jesdga95/basalt) infer
 - **Chooses the settings for you:** You set context, parallel conversations and pictures. The manager works out the rest from the model, graphics card and system memory.
 - **Test run:** Measures several settings with short to very long texts and keeps the fastest.
 - **Checks before the start:** Values that a model refuses or that do not fit on the card are adjusted and explained in the log.
-- **Downloads models:** The catalog shows which models fit your hardware and downloads them from Hugging Face.
-- **Updates Basalt:** New versions are downloaded, checked by SHA-256 and installed. Your models and settings are kept.
+- **Downloads models:** The catalog shows which models fit your hardware and downloads them from Hugging Face. You can refresh the model list straight from GitHub (`jesdga95/basalt`) and rescan your local models folder anytime.
+- **Hugging Face search & direct downloads:** Browse and sort all `.basalt` model repositories on Hugging Face, or paste any `owner/repo` or URL to inspect and download its files directly.
+- **Updates Basalt & Basalt Manager:** New versions of both the Basalt engine and Basalt Manager (`osxdoc/basalt-manager`) are checked automatically, verified by SHA-256 and installed in place. Your models and settings are kept.
 - **Chat and live view:** Both open straight from the manager.
 - **English and German:** The manager follows your Windows language. You can change it in the settings.
+
+## Screenshots
+
+### Recommended model downloads
+
+Refresh the catalog from GitHub, see which models fit your GPU and RAM, and download them with one click.
+
+![Recommended model catalog in Basalt Manager](docs/screenshot-add-model.png)
+
+### Hugging Face search & direct repository downloads
+
+Search all `.basalt` model repositories on Hugging Face (sorted by popular or newest), or paste an `owner/repo` or full Hugging Face URL to browse and download individual files.
+
+> **Warning — third-party models:** Hugging Face search lists community uploads that are not vetted by Basalt or Basalt Manager. Only download `.basalt` packs from authors you trust — unofficial packs may fail to load, contain broken quantizations, or behave unexpectedly.
+
+![Hugging Face model search and file list in Basalt Manager](docs/screenshot-huggingface.png)
+
+### Settings & updates
+
+Manage access, idle VRAM release, language, folders, automatic updates for both Basalt and Basalt Manager, and searchable expert options.
+
+![Settings and auto-updater page in Basalt Manager](docs/screenshot-settings.png)
 
 ## Requirements
 
@@ -86,6 +109,7 @@ go test ./...
 - Settings are kept in `manager_state.json` next to the exe. This file also holds the **API key in plain text**. Do not share it.
 - With **Home network**, other devices in your network can reach the server. Use this only with an API key.
 - The manager connects to GitHub (updates) and Hugging Face (models).
+- Models found via the **Hugging Face** tab are third-party community uploads and are not verified by Basalt or Basalt Manager. Check the author and repository page before downloading.
 
 ## License
 

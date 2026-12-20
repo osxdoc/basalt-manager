@@ -8,12 +8,16 @@ import (
 )
 
 const (
-	AppTitle          = "Basalt Manager"
-	AppVersion        = "2.9.1"
-	GitHubRepo        = "jesdga95/basalt"
-	GitHubLatestAPI   = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
-	GitHubReleasesAPI = "https://api.github.com/repos/" + GitHubRepo + "/releases?per_page=6"
-	GitHubReleasesUI  = "https://github.com/" + GitHubRepo + "/releases"
+	AppTitle               = "Basalt Manager"
+	AppVersion             = "2.10.0"
+	GitHubRepo             = "jesdga95/basalt"
+	GitHubLatestAPI        = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
+	GitHubReleasesAPI      = "https://api.github.com/repos/" + GitHubRepo + "/releases?per_page=6"
+	GitHubReleasesUI       = "https://github.com/" + GitHubRepo + "/releases"
+	GitHubModelsRawURL     = "https://raw.githubusercontent.com/" + GitHubRepo + "/main/docs/models/models.json"
+	ManagerGitHubRepo      = "osxdoc/basalt-manager"
+	ManagerGitHubLatestAPI = "https://api.github.com/repos/" + ManagerGitHubRepo + "/releases/latest"
+	ManagerGitHubUI        = "https://github.com/" + ManagerGitHubRepo + "/releases"
 )
 
 var (
@@ -740,10 +744,30 @@ type CatalogItem struct {
 	Installed    bool     `json:"installed"`
 }
 
+type CatalogRefreshResult struct {
+	Catalog     []CatalogItem `json:"catalog"`
+	LocalModels []LocalModel  `json:"localModels"`
+	Online      bool          `json:"online"`
+	Error       string        `json:"error,omitempty"`
+}
+
 type HFFile struct {
 	Path      string `json:"path"`
+	FileName  string `json:"fileName"`
 	SizeBytes int64  `json:"sizeBytes"`
 	SizeLabel string `json:"sizeLabel"`
+	Installed bool   `json:"installed"`
+}
+
+type HFRepoSummary struct {
+	RepoID       string `json:"repoId"`
+	Author       string `json:"author"`
+	Name         string `json:"name"`
+	Downloads    int    `json:"downloads"`
+	Likes        int    `json:"likes"`
+	LastModified string `json:"lastModified"`
+	BasaltCount  int    `json:"basaltCount"`
+	URL          string `json:"url"`
 }
 
 type DownloadProgress struct {
@@ -789,6 +813,32 @@ type UpdateProgress struct {
 	Tag             string  `json:"tag"`
 	ReqChanged      bool    `json:"reqChanged"`
 	HasUVLock       bool    `json:"hasUvLock"`
+	VerifiedSHA256  bool    `json:"verifiedSha256"`
+	Error           string  `json:"error,omitempty"`
+}
+
+type ManagerReleaseInfo struct {
+	TagName          string        `json:"tagName"`
+	Name             string        `json:"name"`
+	Body             string        `json:"body"`
+	PublishedAt      string        `json:"publishedAt"`
+	HTMLURL          string        `json:"htmlUrl"`
+	ExeAsset         *ReleaseAsset `json:"exeAsset,omitempty"`
+	ChecksumsAsset   *ReleaseAsset `json:"checksumsAsset,omitempty"`
+	InstalledVersion string        `json:"installedVersion"`
+	IsNewer          bool          `json:"isNewer"`
+	Error            string        `json:"error,omitempty"`
+}
+
+type ManagerUpdateProgress struct {
+	Active          bool    `json:"active"`
+	Stage           string  `json:"stage"`
+	Percent         float64 `json:"percent"`
+	DownloadedBytes int64   `json:"downloadedBytes"`
+	TotalBytes      int64   `json:"totalBytes"`
+	Done            bool    `json:"done"`
+	Restarting      bool    `json:"restarting"`
+	Tag             string  `json:"tag"`
 	VerifiedSHA256  bool    `json:"verifiedSha256"`
 	Error           string  `json:"error,omitempty"`
 }

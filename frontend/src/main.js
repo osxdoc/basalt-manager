@@ -1,9 +1,9 @@
 import "./style.css";
 import { ADVANCED_SECTIONS, DEFAULT_ADVANCED_FORM, isAdvancedFieldModified } from "./optionsSchema.js";
 import {
-  CancelDownload, CancelTune, CheckForUpdates, ChooseBasaltDir, ChooseModelsDir, DownloadModel, GetAutoInfo,
-  GetInitialBundle, OpenExternalURL, OpenModelsDir, PreviewConfig, ResetModelTuning, RunPipRequirements, CheckSetup, SaveFormState,
-  ScanLocalModels, SetMonitorPort, StartBasaltUpdate, StartServer, StartTuneMode, StopServer,
+  CancelDownload, CancelTune, CheckForManagerUpdates, CheckForUpdates, ChooseBasaltDir, ChooseModelsDir, DownloadModel, FetchHFFiles, GetAutoInfo,
+  GetInitialBundle, OpenExternalURL, OpenModelsDir, PreviewConfig, RefreshCatalog, ReloadLocalModels, ResetModelTuning, RunPipRequirements, CheckSetup, SaveFormState,
+  SearchHFBasaltModels, SetMonitorPort, StartBasaltUpdate, StartManagerUpdate, StartServer, StartTuneMode, StopServer,
 } from "../wailsjs/go/main/App";
 import { keptLogs, lang, switchLanguage, tr } from "./lang.js";
 import { fieldPaused, fieldReduced, paintField, pauseField, setField, TIERS } from "./field.js";
@@ -41,12 +41,29 @@ const state = {
   tuneDone: "", // file name of the model whose test run just finished
   models: [],
   catalog: [],
+  addTab: "catalog", // catalog | hf
+  hfQuery: "",
+  hfSort: "downloads", // downloads | lastModified
+  hfResults: [],
+  hfLoaded: false,
+  hfLoading: false,
+  hfError: "",
+  hfOpenRepo: "",
+  hfDirectRepo: "",
+  hfFiles: {}, // repoId -> { loading, error, files }
+  reloadingModels: false,
+  reloadingCatalog: false,
   showAll: false,
   download: null,
   release: null,
   checking: false,
   update: null,
+  managerRelease: null,
+  checkingManager: false,
+  checkedManager: false,
+  managerUpdate: null,
   hardware: null,
+  appVersion: "",
   version: "",
   basaltDir: "",
   modelsDir: "",
@@ -270,6 +287,7 @@ function webURL(path = "") {
 
 // ------------------------------------------------------------------ Views
 const MARK = `<svg aria-hidden="true" width="34" height="33" viewBox="9 10 46 44"><polygon points="47.59,23.9 54.6,27.95 54.6,36.05 47.59,40.1 40.57,36.05 40.57,27.95" fill="#3A4550"/><polygon points="39.79,37.4 46.81,41.45 46.81,49.55 39.79,53.6 32.78,49.55 32.78,41.45" fill="#2C353E"/><polygon points="24.21,37.4 31.22,41.45 31.22,49.55 24.21,53.6 17.19,49.55 17.19,41.45" fill="#3A4550"/><polygon points="16.41,23.9 23.43,27.95 23.43,36.05 16.41,40.1 9.4,36.05 9.4,27.95" fill="#2C353E"/><polygon points="24.21,10.4 31.22,14.45 31.22,22.55 24.21,26.6 17.19,22.55 17.19,14.45" fill="#4A5764"/><polygon points="39.79,10.4 46.81,14.45 46.81,22.55 39.79,26.6 32.78,22.55 32.78,14.45" fill="#3A4550"/><polygon points="32,23.9 39.01,27.95 39.01,36.05 32,40.1 24.99,36.05 24.99,27.95" fill="#F2662B"/></svg>`;
+const REFRESH_ICON = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 9a6 6 0 1 1-1.76-4.24L15 6.5"/><path d="M15 3v3.5h-3.5"/></svg>`;
 
 function sideHTML() {
   const models = state.models.map((m) => {
@@ -308,7 +326,10 @@ function metersHTML() {
   return html;
 }
 
-const footHTML = () => `<button data-act="view" data-arg="settings" aria-current="${state.view === "settings"}">${tr("Settings", "Einstellungen")}${state.hasBasalt && state.release?.isNewer ? `<span class="state">Update</span>` : ""}</button>`;
+const footHTML = () => {
+  const hasUpdate = (state.hasBasalt && state.release?.isNewer) || Boolean(state.managerRelease?.isNewer && state.managerRelease?.exeAsset);
+  return `<button data-act="view" data-arg="settings" aria-current="${state.view === "settings"}">${tr("Settings", "Einstellungen")}${hasUpdate ? `<span class="state">Update</span>` : ""}</button>`;
+};
 
 const segHTML = (key, options, value, disabled) => `<div class="seg">${options.map(([v, text]) =>
   `<button data-act="choose" data-arg="${key}:${v}" aria-pressed="${String(v) === String(value)}" ${disabled ? "disabled" : ""}>${esc(text)}</button>`).join("")}</div>`;
@@ -445,8 +466,65 @@ function modelHTML() {
     <div class="actions links">${fieldReduced() ? "" : `<button class="link" data-act="pauseField">${fieldPaused() ? tr("Resume animation", "Animation fortsetzen") : tr("Pause animation", "Animation anhalten")}</button>`}<button class="link" data-act="log">${tr("Show log", "Protokoll anzeigen")}</button></div></div></div>`;
 }
 
+function downloadBarHTML(d) {
+  return `<div class="bar"><i style="width:${d.percent || 0}%"></i></div><div class="muted">${Math.round(d.percent || 0)}${tr("%", " %")}${d.speedMbs ? `, ${num(d.speedMbs)} MB/s` : ""}${d.etaSeconds ? tr(`, about ${num(Math.max(1, d.etaSeconds / 60))} min left`, `, noch etwa ${num(Math.max(1, d.etaSeconds / 60))} Min.`) : ""}</div>`;
+}
+
+function hfFilesHTML(repoId) {
+  const entry = state.hfFiles[repoId];
+  if (!entry || entry.loading) return `<div class="hf-files"><p class="muted">${tr("Loading .basalt files …", "Lade .basalt-Dateien …")}</p></div>`;
+  if (entry.error) return `<div class="hf-files"><p class="muted">${esc(entry.error)}</p></div>`;
+  const files = entry.files || [];
+  if (!files.length) return `<div class="hf-files"><p class="muted">${tr("No .basalt files found in this repository.", "Keine .basalt-Dateien in diesem Repository gefunden.")}</p></div>`;
+  const d = state.download;
+  return `<ul class="hf-files">${files.map((f) => {
+    const fileName = f.fileName || f.path.split("/").pop();
+    const active = d?.active && d.repoId === repoId && d.fileName === fileName;
+    const installed = f.installed || state.models.some((m) => m.fileName.toLowerCase() === fileName.toLowerCase());
+    const button = installed ? `<span class="size">${tr("Installed", "Vorhanden")}</span>`
+      : active ? `<button class="btn load" data-act="cancelDownload">${tr("Cancel", "Abbrechen")}</button>`
+      : `<button class="btn primary load" data-act="downloadHF" data-arg="${esc(`${repoId}|${f.path}`)}" ${d?.active ? "disabled" : ""}>${tr("Download", "Laden")}</button>`;
+    return `<li><div class="text"><div class="mono">${esc(f.path)}</div>${active ? downloadBarHTML(d) : ""}</div><span class="size">${esc(f.sizeLabel || "")}</span>${button}</li>`;
+  }).join("")}</ul>`;
+}
+
+function hfTabHTML() {
+  const d = state.download;
+  const sortSeg = segHTML("hfSort", [["downloads", tr("Popular", "Beliebt")], ["lastModified", tr("Newest", "Neueste")]], state.hfSort, state.hfLoading);
+  const directBlock = state.hfDirectRepo && !state.hfResults.some((r) => r.repoId.toLowerCase() === state.hfDirectRepo.toLowerCase())
+    ? `<ul class="rows"><li class="hf-repo"><div class="hf-repo-head"><div class="text"><div class="name">${esc(state.hfDirectRepo)}</div><div class="muted">${tr("Direct Hugging Face repository", "Direktes Hugging-Face-Repository")}</div></div><button class="link" data-act="open" data-arg="${esc(`https://huggingface.co/${state.hfDirectRepo}`)}">Hugging Face</button></div>${hfFilesHTML(state.hfDirectRepo)}</li></ul>`
+    : "";
+  const activeBanner = d?.active ? `<section class="panel"><p><strong>${tr("Downloading", "Download läuft")}:</strong> ${esc(d.fileName)} (${esc(d.repoId)})</p>${downloadBarHTML(d)}<div class="actions"><button class="link" data-act="cancelDownload">${tr("Cancel download", "Download abbrechen")}</button></div></section>` : "";
+  const repoRow = (r) => {
+    const open = state.hfOpenRepo === r.repoId;
+    const countLabel = r.basaltCount === 1 ? tr("1 .basalt file", "1 .basalt-Datei") : tr(`${r.basaltCount} .basalt files`, `${r.basaltCount} .basalt-Dateien`);
+    const meta = [countLabel, r.downloads ? `${num(r.downloads)} ${tr("downloads", "Downloads")}` : "", r.likes ? `${num(r.likes)} ${tr("likes", "Likes")}` : ""].filter(Boolean).join(" · ");
+    return `<li class="hf-repo"><div class="hf-repo-head"><div class="text"><div class="name">${esc(r.repoId)}</div><div class="muted">${esc(meta)}</div></div>
+      <button class="link" data-act="open" data-arg="${esc(r.url)}">HF</button>
+      <button class="btn" data-act="toggleHFRepo" data-arg="${esc(r.repoId)}">${open ? tr("Hide files", "Ausblenden") : tr("Files", "Dateien")}</button></div>
+      ${open ? hfFilesHTML(r.repoId) : ""}</li>`;
+  };
+  let body = "";
+  if (state.hfError) body = `<p class="muted">${esc(state.hfError)}</p>`;
+  else if (state.hfLoading && !state.hfResults.length) body = `<p class="muted">${tr("Searching Hugging Face for .basalt models …", "Suche auf Hugging Face nach .basalt-Modellen …")}</p>`;
+  else if (state.hfLoaded && !state.hfResults.length && !directBlock) body = `<p class="muted">${tr("No repositories with .basalt files found.", "Keine Repositories mit .basalt-Dateien gefunden.")}</p>`;
+  else if (state.hfResults.length) body = `<ul class="rows">${state.hfResults.map(repoRow).join("")}</ul>`;
+
+  return `<p class="lede">${tr("Search all Basalt models on Hugging Face, or paste a repository (owner/repo) or URL to load its files directly.", "Suche alle Basalt-Modelle auf Hugging Face oder füge ein Repository (Besitzer/Repo) bzw. eine URL ein, um die Dateien direkt zu laden.")}</p>
+    <div class="panel hf-warn"><p class="warn-note">${tr("Third-party uploads: Hugging Face results are community models and are not vetted by Basalt or Basalt Manager. Only download packs from authors you trust — unofficial files may not load or may behave unexpectedly.", "Drittanbieter-Modelle: Die Hugging-Face-Suche zeigt Community-Uploads, die weder von Basalt noch vom Basalt Manager geprüft werden. Lade nur Packs von Autoren, denen du vertraust — inoffizielle Dateien starten möglicherweise nicht oder verhalten sich unerwartet.")}</p></div>
+    ${activeBanner}
+    <div class="hf-bar"><input id="hf-query" class="field" type="search" value="${esc(state.hfQuery)}" placeholder="${tr("Search (e.g. qwen4, mistral) or paste owner/repo / URL", "Suchen (z. B. qwen4, mistral) oder Besitzer/Repo / URL einfügen")}" autocomplete="off"><button class="btn primary" data-act="hfSearch" ${state.hfLoading ? "disabled" : ""}>${state.hfLoading ? tr("Searching …", "Suche …") : tr("Search", "Suchen")}</button></div>
+    <div class="hf-tools">${sortSeg}<span class="muted">${state.hfResults.length ? tr(`${state.hfResults.length} repositories with .basalt files`, `${state.hfResults.length} Repositories mit .basalt-Dateien`) : ""}</span></div>
+    ${directBlock}${body}`;
+}
+
 function addHTML() {
   const hw = state.hardware;
+  const tabSeg = segHTML("addTab", [["catalog", tr("Recommended", "Empfohlen")], ["hf", "Hugging Face"]], state.addTab, false);
+  const header = `<header class="head"><div class="head-row"><h1>${tr("Add model", "Modell hinzufügen")}</h1><div class="actions">${tabSeg}${state.addTab === "catalog" ? `<button class="btn" data-act="reloadCatalog" ${state.reloadingCatalog ? "disabled" : ""}>${state.reloadingCatalog ? tr("Refreshing …", "Wird aktualisiert …") : tr("Refresh list", "Liste aktualisieren")}</button>` : ""}</div></div></header>`;
+  if (state.addTab === "hf") {
+    return `<div class="page">${header}${hfTabHTML()}</div>`;
+  }
   const good = state.catalog.filter((c) => c.repoId && (c.fitLevel === "ideal" || c.fitLevel === "tight"));
   const rest = state.catalog.filter((c) => !good.includes(c));
   const d = state.download;
@@ -457,10 +535,10 @@ function addHTML() {
       : c.repoId && c.defaultFile ? `<button class="btn primary load" data-act="download" data-arg="${esc(c.id)}" ${d?.active ? "disabled" : ""}>${tr("Download", "Laden")}</button>`
       : c.pack ? `<button class="btn load" data-act="open" data-arg="${esc(c.pack)}">${tr("Website", "Webseite")}</button>` : "";
     return `<li><div class="text"><div class="name">${esc(c.name)}</div><div class="muted">${esc(String(good.includes(c) ? NOTES[c.id] || c.fitText : c.fitText).replaceAll(">= ", tr("at least ", "mindestens ")))}</div>
-      ${active ? `<div class="bar"><i style="width:${d.percent || 0}%"></i></div><div class="muted">${Math.round(d.percent || 0)}${tr("%", " %")}${d.speedMbs ? `, ${num(d.speedMbs)} MB/s` : ""}${d.etaSeconds ? tr(`, about ${num(Math.max(1, d.etaSeconds / 60))} min left`, `, noch etwa ${num(Math.max(1, d.etaSeconds / 60))} Min.`) : ""}</div>` : ""}</div>
+      ${active ? downloadBarHTML(d) : ""}</div>
       <span class="size">${c.sizeGb ? gb(c.sizeGb) : ""}</span>${button}</li>`;
   };
-  return `<div class="page"><header class="head"><h1>${tr("Add model", "Modell hinzufügen")}</h1><p class="lede">${tr("These models run on your PC", "Diese Modelle laufen auf deinem PC")}${hw?.gpu?.name && hw.gpu.totalMib ? tr(` with ${esc(hw.gpu.name.replace(/NVIDIA |GeForce /g, ""))}, ${Math.round(hw.gpu.totalMib / 1024)} GB, and ${Math.round(hw.ramTotalGb)} GB of usable system memory`, ` mit ${esc(hw.gpu.name.replace(/NVIDIA |GeForce /g, ""))}, ${Math.round(hw.gpu.totalMib / 1024)} GB, und ${Math.round(hw.ramTotalGb)} GB nutzbarem Arbeitsspeicher`) : ""}.</p></header>
+  return `<div class="page">${header}<p class="lede">${tr("These models run on your PC", "Diese Modelle laufen auf deinem PC")}${hw?.gpu?.name && hw.gpu.totalMib ? tr(` with ${esc(hw.gpu.name.replace(/NVIDIA |GeForce /g, ""))}, ${Math.round(hw.gpu.totalMib / 1024)} GB, and ${Math.round(hw.ramTotalGb)} GB of usable system memory`, ` mit ${esc(hw.gpu.name.replace(/NVIDIA |GeForce /g, ""))}, ${Math.round(hw.gpu.totalMib / 1024)} GB, und ${Math.round(hw.ramTotalGb)} GB nutzbarem Arbeitsspeicher`) : ""}.</p>
     <ul class="rows">${(state.showAll ? [...good, ...rest] : good).map(row).join("")}</ul>
     <button class="link strong" style="align-self:flex-start" data-act="showAll">${state.showAll ? tr("Show only models that fit", "Nur passende zeigen") : tr("Also show models that do not fit well", "Auch Modelle zeigen, die nicht gut passen")}</button></div>`;
 }
@@ -485,6 +563,23 @@ function updateRow() {
     button = `<button class="link" data-act="open" data-arg="${esc(r.htmlUrl)}">${tr("What's new?", "Was ist neu?")}</button><button class="btn primary" data-act="update">${tr("Update", "Aktualisieren")}</button>`;
   } else if (r && state.checked) note = tr("You have the latest version.", "Du hast die neueste Version.");
   return `<div class="row"><div class="text"><div class="name">${esc(/basalt/i.test(state.version) ? state.version : `Basalt ${state.version}`)}</div><div class="muted">${esc(note)}</div></div>${button}</div>`;
+}
+
+function managerUpdateRow() {
+  const r = state.managerRelease, u = state.managerUpdate;
+  let note = tr("Updates Basalt Manager and restarts it automatically.", "Aktualisiert den Basalt Manager und startet ihn automatisch neu.");
+  let button = `<button class="btn" data-act="checkManagerUpdate" ${state.checkingManager ? "disabled" : ""}>${state.checkingManager ? tr("Checking …", "Wird geprüft …") : tr("Check for updates", "Nach Updates suchen")}</button>`;
+  if (u?.active || u?.restarting) {
+    note = tr(`${u.stage} ${Math.round(u.percent || 0)}%`, `${u.stage} ${Math.round(u.percent || 0)} %`);
+    button = "";
+  } else if (u?.error) note = tr(`Update failed: ${u.error}`, `Update fehlgeschlagen: ${u.error}`);
+  else if (r?.error) note = tr(`Could not check for updates: ${r.error}`, `Updates konnten nicht geprüft werden: ${r.error}`);
+  else if (r?.isNewer && r.exeAsset) {
+    note = tr(`${r.tagName} is available.`, `${r.tagName} ist verfügbar.`);
+    button = `<button class="link" data-act="open" data-arg="${esc(r.htmlUrl)}">${tr("What's new?", "Was ist neu?")}</button><button class="btn primary" data-act="updateManager">${tr("Update", "Aktualisieren")}</button>`;
+  } else if (r && state.checkedManager) note = tr("You have the latest version.", "Du hast die neueste Version.");
+  const title = state.appVersion ? `Basalt Manager v${state.appVersion}` : "Basalt Manager";
+  return `<div class="row"><div class="text"><div class="name">${esc(title)}</div><div class="muted">${esc(note)}</div></div>${button}</div>`;
 }
 
 function fieldIsSet(f) {
@@ -524,10 +619,11 @@ function settingsHTML() {
   return `<div class="page"><h1>${tr("Settings", "Einstellungen")}</h1><div class="rows">
     <section class="choices access" aria-label="${tr("Access", "Zugriff")}">${accessHTML(false)}<p class="muted">${tr("Applies to all models from the next start.", "Gilt für alle Modelle ab dem nächsten Start.")}</p></section>
     ${switchHTML("idle", tr("Free graphics memory when idle", "Grafikspeicher bei Pausen freigeben"), tr("After 10 minutes without a request, for example for gaming.", "Nach 10 Minuten ohne Anfrage, zum Beispiel zum Spielen."), state.form.idleUnload > 0)}
-    <div class="row"><div class="text"><div class="name">${tr("Language", "Sprache")}</div></div>${segHTML("lang", [["en", "English"], ["de", "Deutsch"]], lang, state.starting || state.stopping || state.tune?.active || state.update?.active)}</div>
-    <div class="row"><div class="text"><div class="name">${tr("Models folder", "Modellordner")}</div><div class="muted">${esc(state.modelsDir)}</div></div><button class="link" data-act="openModels">${tr("Open", "Öffnen")}</button><button class="btn" data-act="modelsDir">${tr("Change", "Ändern")}</button></div>
+    <div class="row"><div class="text"><div class="name">${tr("Language", "Sprache")}</div></div>${segHTML("lang", [["en", "English"], ["de", "Deutsch"]], lang, state.starting || state.stopping || state.tune?.active || state.update?.active || state.managerUpdate?.active)}</div>
+    <div class="row"><div class="text"><div class="name">${tr("Models folder", "Modellordner")}</div><div class="muted">${esc(state.modelsDir)}</div></div><button class="link" data-act="reloadModels" ${state.reloadingModels ? "disabled" : ""}>${state.reloadingModels ? tr("Reloading …", "Lädt neu …") : tr("Reload", "Neu laden")}</button><button class="link" data-act="openModels">${tr("Open", "Öffnen")}</button><button class="btn" data-act="modelsDir">${tr("Change", "Ändern")}</button></div>
     <div class="row"><div class="text"><div class="name">${tr("Basalt folder", "Basalt-Ordner")}</div><div class="muted">${esc(state.basaltDir)}</div></div><button class="btn" data-act="basaltDir">${tr("Change", "Ändern")}</button></div>
-    ${updateRow()}</div></div>`;
+    ${updateRow()}
+    ${managerUpdateRow()}</div></div>`;
 }
 
 const EXPERT_SHELL = `<section class="expert page"><h2>${tr("For experts", "Für Experten")}</h2><label for="opt-search" class="muted">${tr("Search for any Basalt option to change it. Without a search you only see what you set yourself. Changes apply to all models from the next start.", "Jede Basalt-Option per Suche ändern. Ohne Suche siehst du nur, was du selbst gesetzt hast. Änderungen gelten für alle Modelle ab dem nächsten Start.")}</label>
@@ -543,9 +639,19 @@ function draw(sel, html) {
   drawn.set(sel, html);
   const el = $(sel);
   const a = document.activeElement;
-  const had = el.contains(a) && a.dataset?.act ? [a.dataset.act, a.dataset.arg || ""] : null;
+  const hadBtn = el.contains(a) && a.dataset?.act ? [a.dataset.act, a.dataset.arg || ""] : null;
+  const hadInput = el.contains(a) && a.tagName === "INPUT" && a.id ? { id: a.id, value: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
   el.innerHTML = html;
-  if (had) [...el.querySelectorAll("[data-act]")].find((b) => b.dataset.act === had[0] && (b.dataset.arg || "") === had[1])?.focus();
+  if (hadInput) {
+    const inp = el.querySelector(`#${CSS.escape(hadInput.id)}`);
+    if (inp) {
+      inp.value = hadInput.value;
+      inp.focus();
+      try { inp.setSelectionRange(hadInput.start, hadInput.end); } catch {}
+    }
+  } else if (hadBtn) {
+    [...el.querySelectorAll("[data-act]")].find((b) => b.dataset.act === hadBtn[0] && (b.dataset.arg || "") === hadBtn[1])?.focus();
+  }
 }
 
 function render() {
@@ -555,6 +661,13 @@ function render() {
   draw("#models", sideHTML());
   draw("#meters", metersHTML());
   draw("#foot", footHTML());
+  const rb = $("#btn-reload-models");
+  if (rb) {
+    rb.disabled = state.reloadingModels || state.reloadingCatalog;
+    rb.classList.toggle("spin", state.reloadingModels);
+  }
+  const bv = $("#brand-ver");
+  if (bv) bv.textContent = state.appVersion ? `v${state.appVersion}` : "";
   if (live) {
     draw("#live-tabs", [["dashboard", tr("Load", "Auslastung")], ["monitor", tr("Requests", "Anfragen")]].map(([v, l]) => `<button data-act="liveTab" data-arg="${v}" aria-pressed="${state.liveTab === v}">${l}</button>`).join(""));
     return;
@@ -690,6 +803,20 @@ const actions = {
       return settingChanged(key);
     }
     if (key === "lang") return raw === lang ? undefined : switchLanguage(raw, state.logs);
+    if (key === "addTab") {
+      if (state.addTab === raw) return;
+      state.addTab = raw;
+      render();
+      if (raw === "hf" && !state.hfLoaded && !state.hfLoading) await runHFSearch();
+      return;
+    }
+    if (key === "hfSort") {
+      if (state.hfSort === raw) return;
+      state.hfSort = raw;
+      render();
+      await runHFSearch();
+      return;
+    }
     const m = modelAt(state.selected);
     const val = key === "vision" || key === "speedMode" ? raw : Number(raw);
     await setChoice(m, { [key]: val });
@@ -795,6 +922,41 @@ const actions = {
       toast(String(err));
     }
   },
+  async downloadHF(arg) {
+    const sep = arg.indexOf("|");
+    if (sep <= 0) return;
+    const repoId = arg.slice(0, sep);
+    const filePath = arg.slice(sep + 1);
+    try {
+      await DownloadModel(repoId, filePath);
+    } catch (err) {
+      toast(String(err));
+    }
+  },
+  async hfSearch() {
+    const input = $("#hf-query");
+    if (input) state.hfQuery = input.value;
+    const direct = parseHFRepoInput(state.hfQuery);
+    if (direct) {
+      state.hfDirectRepo = direct;
+      state.hfOpenRepo = direct;
+      render();
+      await loadHFFiles(direct, true);
+      return;
+    }
+    state.hfDirectRepo = "";
+    await runHFSearch();
+  },
+  async toggleHFRepo(repoId) {
+    if (state.hfOpenRepo === repoId) {
+      state.hfOpenRepo = "";
+      render();
+      return;
+    }
+    state.hfOpenRepo = repoId;
+    render();
+    await loadHFFiles(repoId, false);
+  },
   cancelDownload: () => CancelDownload(),
   async toggle(key) {
     if (key === "idle") state.form.idleUnload = state.form.idleUnload > 0 ? 0 : 600;
@@ -803,9 +965,46 @@ const actions = {
     await saveForm();
   },
   openModels: () => OpenModelsDir(),
+  async reloadModels() {
+    if (state.reloadingModels) return;
+    state.reloadingModels = true;
+    render();
+    try {
+      const models = await ReloadLocalModels();
+      state.auto = {};
+      setModels(models);
+      toast(models.length === 1
+        ? tr("Found 1 local model.", "1 lokales Modell gefunden.")
+        : tr(`Found ${models.length} local models.`, `${models.length} lokale Modelle gefunden.`));
+    } catch (err) {
+      toast(tr(`Could not reload models: ${err}`, `Modelle konnten nicht neu geladen werden: ${err}`));
+    }
+    state.reloadingModels = false;
+    render();
+  },
+  async reloadCatalog() {
+    if (state.reloadingCatalog) return;
+    state.reloadingCatalog = true;
+    render();
+    try {
+      const res = await RefreshCatalog();
+      state.catalog = res.catalog || [];
+      state.auto = {};
+      setModels(res.localModels || []);
+      if (res.online) {
+        toast(tr(`Model list updated (${state.catalog.length} models).`, `Modellliste aktualisiert (${state.catalog.length} Modelle).`));
+      } else {
+        toast(tr("Could not reach GitHub; reloaded local list.", "GitHub nicht erreichbar; lokale Liste neu geladen."));
+      }
+    } catch (err) {
+      toast(tr(`Could not refresh model list: ${err}`, `Modellliste konnte nicht aktualisiert werden: ${err}`));
+    }
+    state.reloadingCatalog = false;
+    render();
+  },
   async modelsDir() {
     const dir = await ChooseModelsDir();
-    if (dir) { state.modelsDir = dir; setModels(await ScanLocalModels()); }
+    if (dir) { state.modelsDir = dir; setModels(await ReloadLocalModels()); }
   },
   async setupPython() {
     state.settingUp = true;
@@ -836,6 +1035,24 @@ const actions = {
     if (!(await ask({ title: tr(`Update to ${r.tagName}?`, `Auf ${r.tagName} aktualisieren?`), text: tr(`This downloads ${num(r.asset.size / 1e6)} MB. Your models and settings are kept.${state.server.running ? "\n\nThe running model is stopped for this." : ""}`, `Es werden ${num(r.asset.size / 1e6)} MB geladen. Deine Modelle und Einstellungen bleiben erhalten.${state.server.running ? "\n\nDas laufende Modell wird dafür beendet." : ""}`), ok: tr("Update", "Aktualisieren") }))) return;
     if (state.server.running) await stopModel();
     try { await StartBasaltUpdate(); } catch (err) { toast(String(err)); }
+  },
+  async checkManagerUpdate() {
+    state.checkingManager = true;
+    render();
+    try { state.managerRelease = await CheckForManagerUpdates(); state.checkedManager = true; } catch (err) { state.managerRelease = { error: String(err) }; }
+    state.checkingManager = false;
+    render();
+  },
+  async updateManager() {
+    const r = state.managerRelease;
+    if (!r?.exeAsset) return;
+    if (!(await ask({
+      title: tr(`Update Basalt Manager to ${r.tagName}?`, `Basalt Manager auf ${r.tagName} aktualisieren?`),
+      text: tr(`This downloads ${num(r.exeAsset.size / 1e6)} MB, checks the SHA-256 hash and restarts Basalt Manager.${state.server.running ? "\n\nThe running model is stopped for this." : ""}`, `Es werden ${num(r.exeAsset.size / 1e6)} MB geladen, die SHA-256-Prüfsumme geprüft und der Basalt Manager neu gestartet.${state.server.running ? "\n\nDas laufende Modell wird dafür beendet." : ""}`),
+      ok: tr("Update & restart", "Aktualisieren & neu starten"),
+    }))) return;
+    if (state.server.running) await stopModel();
+    try { await StartManagerUpdate(); } catch (err) { toast(String(err)); }
   },
   edit(key) {
     state.editing = key;
@@ -870,6 +1087,43 @@ const actions = {
     }
   },
 };
+
+function parseHFRepoInput(raw) {
+  const s = String(raw || "").trim();
+  if (!s || /\s/.test(s)) return "";
+  const m = /huggingface\.co\/([A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*)/.exec(s);
+  if (m) return m[1].replace(/\.git$/i, "");
+  const clean = s.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "");
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(clean) ? clean : "";
+}
+
+async function runHFSearch() {
+  state.hfLoading = true;
+  state.hfError = "";
+  render();
+  try {
+    state.hfResults = (await SearchHFBasaltModels(state.hfQuery, state.hfSort)) || [];
+    state.hfLoaded = true;
+  } catch (err) {
+    state.hfError = String(err);
+  }
+  state.hfLoading = false;
+  render();
+}
+
+async function loadHFFiles(repoId, force = false) {
+  if (!repoId) return;
+  if (!force && state.hfFiles[repoId]?.files && !state.hfFiles[repoId]?.error) return;
+  state.hfFiles = { ...state.hfFiles, [repoId]: { loading: true, error: "", files: [] } };
+  render();
+  try {
+    const files = (await FetchHFFiles(repoId)) || [];
+    state.hfFiles = { ...state.hfFiles, [repoId]: { loading: false, error: "", files } };
+  } catch (err) {
+    state.hfFiles = { ...state.hfFiles, [repoId]: { loading: false, error: String(err), files: [] } };
+  }
+  render();
+}
 
 async function settingChanged(key) {
   state.editing = "";
@@ -958,6 +1212,12 @@ function subscribe() {
     toast(tr(`Basalt is now at ${p.tag}.`, `Basalt ist jetzt auf ${p.tag}.`));
     if (p.reqChanged && await ask({ title: tr("Update add-on packages?", "Zusatzpakete aktualisieren?"), text: tr("This Basalt version needs new Python packages for its tools.", "Diese Basalt-Version braucht neue Python-Pakete für ihre Werkzeuge."), ok: tr("Update", "Aktualisieren"), cancel: tr("Later", "Später") })) RunPipRequirements();
   });
+  EventsOn("manager:update:progress", (p) => {
+    state.managerUpdate = p;
+    if (p.error) toast(tr(`Manager update failed: ${p.error}`, `Manager-Update fehlgeschlagen: ${p.error}`));
+    else if (p.restarting) toast(tr(`Updated to ${p.tag}. Restarting …`, `Auf ${p.tag} aktualisiert. Neustart …`));
+    render();
+  });
   EventsOn("version:updated", (v) => { state.version = v; refreshAuto(); });
   EventsOn("models:updated", setModels);
   EventsOn("catalog:updated", (c) => { state.catalog = c || []; render(); });
@@ -967,6 +1227,7 @@ function subscribe() {
 // ------------------------------------------------------------------ Start
 async function loadBundle() {
   const b = await GetInitialBundle();
+  state.appVersion = b.appVersion || "";
   state.version = b.installedVersion;
   state.basaltDir = b.basaltDir;
   state.hasBasalt = b.hasBasalt;
@@ -997,7 +1258,7 @@ async function loadBundle() {
 }
 
 async function init() {
-  $("#app").innerHTML = `<div class="shell"><nav class="side" aria-label="${tr("Models", "Modelle")}"><div class="brand">${MARK}Basalt</div><div id="models"></div><div id="meters"></div><div id="foot"></div></nav>
+  $("#app").innerHTML = `<div class="shell"><nav class="side" aria-label="${tr("Models", "Modelle")}"><div class="brand">${MARK}<div class="brand-text"><span>Basalt</span><small id="brand-ver"></small></div><button class="icon-btn" id="btn-reload-models" data-act="reloadModels" title="${tr("Reload local models", "Lokale Modelle neu laden")}" aria-label="${tr("Reload local models", "Lokale Modelle neu laden")}">${REFRESH_ICON}</button></div><div id="models"></div><div id="meters"></div><div id="foot"></div></nav>
     <main id="main" class="main"><div id="view"></div><div id="expert" hidden>${EXPERT_SHELL}</div>
       <section id="log" class="log"><div id="log-head" class="actions"></div><div id="log-box" class="log-box"></div></section></main>
     <section id="live" class="live" hidden><header><div id="live-tabs" class="seg"></div><button class="btn" data-act="view" data-arg="model">${tr("Back", "Zurück")}</button></header><iframe id="live-frame" title="${tr("Live view", "Live-Ansicht")}"></iframe></section></div>
@@ -1007,8 +1268,12 @@ async function init() {
     if (b && !b.disabled) actions[b.dataset.act](b.dataset.arg ?? "");
   });
   $("#opt-search").addEventListener("input", (e) => { state.query = e.target.value; state.editing = ""; render(); });
+  document.addEventListener("input", (e) => {
+    if (e.target.id === "hf-query") state.hfQuery = e.target.value;
+  });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && e.target.id?.startsWith("edit-")) actions.apply(e.target.id.slice(5));
+    else if (e.key === "Enter" && e.target.id === "hf-query") { e.preventDefault(); actions.hfSearch(); }
   });
   subscribe();
   keptLogs().forEach(addLog);
@@ -1021,7 +1286,10 @@ async function init() {
     render();
     toast(tr(`The manager could not be loaded: ${err}`, `Der Manager konnte nicht geladen werden: ${err}`));
   }
-  const check = () => { if (!state.update?.active) CheckForUpdates().then((r) => { state.release = r; render(); }).catch(() => {}); };
+  const check = () => {
+    if (!state.update?.active) CheckForUpdates().then((r) => { state.release = r; render(); }).catch(() => {});
+    if (!state.managerUpdate?.active) CheckForManagerUpdates().then((r) => { state.managerRelease = r; render(); }).catch(() => {});
+  };
   check();
   setInterval(check, 6 * 60 * 60 * 1000);
 }

@@ -69,6 +69,21 @@ h2 { font-size: 16px; font-weight: 600; }
 #meters .bar i { background: var(--text-2); transition: width 0.4s; }
 .speed { display: flex; flex-direction: column; gap: 4px; }
 .brand { display: flex; align-items: center; gap: 12px; padding: 0 12px 22px; font-size: 18px; font-weight: 600; }
+.brand-text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.brand-text small { font-size: 12px; font-weight: 400; color: var(--text-3); }
+.side .brand .icon-btn {
+  margin-left: auto;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  justify-content: center;
+  color: var(--text-3);
+}
+.side .brand .icon-btn:hover:not(:disabled) { color: var(--text); background: #262e35; }
+.icon-btn.spin svg { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .side button {
   min-height: 48px;
   flex: 0 0 auto;
@@ -100,6 +115,7 @@ h2 { font-size: 16px; font-weight: 600; }
 .legend i { display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 3px; }
 .aside .links { gap: 0 22px; font-size: 15px; }
 .head { display: flex; flex-direction: column; gap: 6px; }
+.head-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; }
 .page { max-width: 840px; display: flex; flex-direction: column; gap: 24px; }
 
 .btn { min-height: 40px; padding: 0 18px; border-radius: 8px; background: var(--stone); }
@@ -183,6 +199,16 @@ h2 { font-size: 16px; font-weight: 600; }
 .rows .size { flex: 0 0 76px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .rows .btn { flex: 0 0 auto; }
 .rows .load { width: 126px; }
+.hf-bar { display: flex; gap: 10px; align-items: center; }
+.hf-warn { padding: 10px 14px; }
+.hf-bar .field { flex: 1 1 auto; }
+.hf-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.rows > li.hf-repo { flex-direction: column; align-items: stretch; gap: 10px; }
+.hf-repo-head { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.hf-files { margin-top: 4px; padding: 8px 14px; border-radius: 10px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; }
+.hf-files > li { padding: 8px 0; display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.hf-files > li + li { border-top: 1px solid var(--stone); }
+.hf-files .size { flex: 0 0 86px; text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .bar { height: 6px; margin-top: 10px; border-radius: 3px; background: var(--stone); overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--ember); }
 
@@ -273,5 +299,5 @@ dialog .actions { margin-top: 22px; justify-content: flex-end; }
   .side .model { min-height: 54px; padding: 6px 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  * { transition: none !important; }
+  * { transition: none !important; animation: none !important; }
 }

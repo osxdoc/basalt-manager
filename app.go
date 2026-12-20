@@ -147,8 +147,9 @@ type App struct {
 	state            AppState
 	installedVersion string
 	localModels      []LocalModel
-	hwInfo           HardwareInfo
-	latestRelease    *ReleaseInfo
+	hwInfo               HardwareInfo
+	latestRelease        *ReleaseInfo
+	latestManagerRelease *ManagerReleaseInfo
 
 	procMu        sync.Mutex
 	serverCmd     *exec.Cmd
@@ -164,6 +165,9 @@ type App struct {
 
 	updMu     sync.Mutex
 	updActive bool
+
+	mgrUpdMu     sync.Mutex
+	mgrUpdActive bool
 
 	proxyMu     sync.Mutex
 	proxyPort   int
@@ -303,6 +307,7 @@ func (a *App) emitEvent(name string, data interface{}) {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	cleanupPreviousManagerExe()
 	a.startWebUIProxy()
 	a.hwInfo = collectHardwareInfo()
 	a.RefreshVersion()

@@ -17,7 +17,32 @@ import (
 	"time"
 )
 
-var hfRepoRe = regexp.MustCompile(`huggingface\.co/([^/]+/[^/]+)`)
+var (
+	hfRepoRe         = regexp.MustCompile(`huggingface\.co/([^/]+/[^/?#]+)`)
+	hfPlainRepoRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	catalogRemoteURL = GitHubModelsRawURL
+	hfAPIBase        = "https://huggingface.co"
+)
+
+func normalizeHFRepoInput(input string) string {
+	s := strings.TrimSpace(input)
+	if s == "" {
+		return ""
+	}
+	if m := hfRepoRe.FindStringSubmatch(s); len(m) > 1 {
+		id := strings.TrimSuffix(m[1], ".git")
+		if hfPlainRepoRe.MatchString(id) {
+			return id
+		}
+		return ""
+	}
+	s = strings.Trim(s, "/")
+	s = strings.TrimSuffix(s, ".git")
+	if hfPlainRepoRe.MatchString(s) {
+		return s
+	}
+	return ""
+}
 
 func repoIDFromURL(packURL string) string {
 	m := hfRepoRe.FindStringSubmatch(packURL)
@@ -214,30 +239,23 @@ func isCatalogEntryInstalled(entryID, defaultFile string, localNames []string) b
 	return false
 }
 
-func (a *App) LoadCatalog() []CatalogItem {
-	a.mu.RLock()
-	basaltDir := a.basaltDir
-	hw := a.hwInfo
-	localModels := make([]LocalModel, len(a.localModels))
-	copy(localModels, a.localModels)
-	a.mu.RUnlock()
-
-	catFile := filepath.Join(basaltDir, "docs", "models", "models.json")
-	rawBytes, err := os.ReadFile(catFile)
-	if err != nil {
-		return []CatalogItem{}
-	}
-
+func parseCatalogJSON(rawBytes []byte) ([]CatalogEntryRaw, error) {
 	var parsed struct {
 		Models []CatalogEntryRaw `json:"models"`
 	}
 	if err := json.Unmarshal(rawBytes, &parsed); err != nil {
-		return []CatalogItem{}
+		return nil, err
 	}
+	if len(parsed.Models) == 0 {
+		return nil, errors.New(tr("Model list is empty.", "Modellliste ist leer."))
+	}
+	return parsed.Models, nil
+}
 
-	seenIDs := make(map[string]bool, len(parsed.Models))
-	mergedEntries := make([]CatalogEntryRaw, 0, len(parsed.Models)+len(communityCatalogEntries))
-	for _, entry := range parsed.Models {
+func (a *App) buildCatalogFromEntries(entries []CatalogEntryRaw, hw HardwareInfo, localModels []LocalModel) []CatalogItem {
+	seenIDs := make(map[string]bool, len(entries))
+	mergedEntries := make([]CatalogEntryRaw, 0, len(entries)+len(communityCatalogEntries))
+	for _, entry := range entries {
 		// Insert newer DeepSeek-V4.1-Flash-1214 BEFORE older 1017 entry
 		if entry.ID == "DeepSeek-V4.1-Flash" {
 			for _, comm := range communityCatalogEntries {
@@ -360,12 +378,116 @@ func (a *App) LoadCatalog() []CatalogItem {
 	return items
 }
 
-func (a *App) FetchHFFiles(repoID string) ([]HFFile, error) {
-	repoID = strings.TrimSpace(repoID)
-	if repoID == "" {
-		return nil, errors.New(tr("No Hugging Face repository given.", "Kein Hugging-Face-Repository angegeben."))
+func (a *App) LoadCatalog() []CatalogItem {
+	a.mu.RLock()
+	basaltDir := a.basaltDir
+	hw := a.hwInfo
+	localModels := make([]LocalModel, len(a.localModels))
+	copy(localModels, a.localModels)
+	a.mu.RUnlock()
+
+	catFile := filepath.Join(basaltDir, "docs", "models", "models.json")
+	rawBytes, err := os.ReadFile(catFile)
+	if err != nil {
+		return []CatalogItem{}
 	}
-	apiURL := fmt.Sprintf("https://huggingface.co/api/models/%s/tree/main", repoID)
+
+	entries, err := parseCatalogJSON(rawBytes)
+	if err != nil {
+		return []CatalogItem{}
+	}
+	return a.buildCatalogFromEntries(entries, hw, localModels)
+}
+
+func fetchRemoteCatalogJSON(rawURL string) ([]byte, []CatalogEntryRaw, error) {
+	client := &http.Client{Timeout: 12 * time.Second}
+	req, err := http.NewRequest("GET", rawURL, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("User-Agent", "Basalt-Manager/"+AppVersion)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil, fmt.Errorf(tr("GitHub status %d", "GitHub Status %d"), resp.StatusCode)
+	}
+	rawBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return nil, nil, err
+	}
+	entries, err := parseCatalogJSON(rawBytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	return rawBytes, entries, nil
+}
+
+// ReloadLocalModels rescans the models folder and refreshes the catalog's installed badges.
+func (a *App) ReloadLocalModels() []LocalModel {
+	models := a.ScanLocalModels()
+	catalog := a.LoadCatalog()
+	a.emitEvent("models:updated", models)
+	a.emitEvent("catalog:updated", catalog)
+	a.emitLog(fmt.Sprintf(tr("[manager] Reloaded local models (%d found).", "[manager] Lokale Modelle neu geladen (%d gefunden)."), len(models)), "info")
+	return models
+}
+
+// RefreshCatalog fetches the latest docs/models/models.json from GitHub, persists it
+// locally when basaltDir exists, rescans local models, and emits updated events.
+func (a *App) RefreshCatalog() CatalogRefreshResult {
+	localModels := a.ScanLocalModels()
+
+	a.mu.RLock()
+	basaltDir := a.basaltDir
+	hw := a.hwInfo
+	a.mu.RUnlock()
+
+	rawBytes, entries, err := fetchRemoteCatalogJSON(catalogRemoteURL)
+	if err != nil {
+		catalog := a.LoadCatalog()
+		a.emitEvent("models:updated", localModels)
+		a.emitEvent("catalog:updated", catalog)
+		a.emitLog(fmt.Sprintf(tr("[catalog] Could not refresh online (%v); reloaded local list.", "[catalog] Online-Aktualisierung fehlgeschlagen (%v); lokale Liste neu geladen."), err), "warn")
+		return CatalogRefreshResult{
+			Catalog:     catalog,
+			LocalModels: localModels,
+			Online:      false,
+			Error:       err.Error(),
+		}
+	}
+
+	if basaltDir != "" && dirExists(basaltDir) {
+		catDir := filepath.Join(basaltDir, "docs", "models")
+		if mkErr := os.MkdirAll(catDir, 0755); mkErr == nil {
+			catFile := filepath.Join(catDir, "models.json")
+			if wErr := os.WriteFile(catFile, rawBytes, 0644); wErr != nil {
+				a.emitLog(fmt.Sprintf(tr("[catalog] Could not save models.json (%v).", "[catalog] Konnte models.json nicht speichern (%v)."), wErr), "warn")
+			}
+		}
+	}
+
+	catalog := a.buildCatalogFromEntries(entries, hw, localModels)
+	a.emitEvent("models:updated", localModels)
+	a.emitEvent("catalog:updated", catalog)
+	a.emitLog(fmt.Sprintf(tr("[catalog] Model list updated from GitHub (%d models).", "[catalog] Modellliste von GitHub aktualisiert (%d Modelle)."), len(catalog)), "ok")
+	return CatalogRefreshResult{
+		Catalog:     catalog,
+		LocalModels: localModels,
+		Online:      true,
+	}
+}
+
+func (a *App) FetchHFFiles(repoInput string) ([]HFFile, error) {
+	repoID := normalizeHFRepoInput(repoInput)
+	if repoID == "" {
+		return nil, errors.New(tr("Please enter a Hugging Face repository (owner/repo) or URL.", "Bitte ein Hugging-Face-Repository (Besitzer/Repo) oder eine URL angeben."))
+	}
+	apiURL := fmt.Sprintf("%s/api/models/%s/tree/main?recursive=true", strings.TrimRight(hfAPIBase, "/"), repoID)
 	client := &http.Client{Timeout: 20 * time.Second}
 	req, err := http.NewRequest("GET", apiURL, nil)
 	if err != nil {
@@ -379,7 +501,10 @@ func (a *App) FetchHFFiles(repoID string) ([]HFFile, error) {
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != 200 {
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf(tr("Repository %s was not found on Hugging Face.", "Repository %s wurde auf Hugging Face nicht gefunden."), repoID)
+	}
+	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf(tr("Hugging Face API status %d", "Hugging Face API Status %d"), resp.StatusCode)
 	}
 
@@ -395,6 +520,14 @@ func (a *App) FetchHFFiles(repoID string) ([]HFFile, error) {
 		return nil, err
 	}
 
+	a.mu.RLock()
+	installedSet := make(map[string]bool, len(a.localModels))
+	for _, m := range a.localModels {
+		installedSet[strings.ToLower(m.FileName)] = true
+	}
+	modelsDir := a.modelsDir
+	a.mu.RUnlock()
+
 	var files []HFFile
 	for _, e := range entries {
 		if e.Type == "file" && strings.HasSuffix(strings.ToLower(e.Path), ".basalt") {
@@ -402,15 +535,109 @@ func (a *App) FetchHFFiles(repoID string) ([]HFFile, error) {
 			if e.LFS != nil && e.LFS.Size > 0 {
 				sz = e.LFS.Size
 			}
+			base := filepath.Base(e.Path)
+			installed := installedSet[strings.ToLower(base)] || (modelsDir != "" && fileExists(filepath.Join(modelsDir, base)))
 			files = append(files, HFFile{
 				Path:      e.Path,
+				FileName:  base,
 				SizeBytes: sz,
 				SizeLabel: formatBytes(sz),
+				Installed: installed,
 			})
 		}
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	if files == nil {
+		files = []HFFile{}
+	}
 	return files, nil
+}
+
+// SearchHFBasaltModels searches Hugging Face for repositories containing .basalt model files.
+func (a *App) SearchHFBasaltModels(query, sortBy string) ([]HFRepoSummary, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		q = "basalt"
+	} else if !strings.Contains(strings.ToLower(q), "basalt") {
+		q = q + " basalt"
+	}
+
+	sortParam := "downloads"
+	if strings.EqualFold(strings.TrimSpace(sortBy), "lastModified") {
+		sortParam = "lastModified"
+	}
+
+	params := url.Values{}
+	params.Set("search", q)
+	params.Set("sort", sortParam)
+	params.Set("direction", "-1")
+	params.Set("limit", "60")
+	params.Add("expand[]", "siblings")
+	params.Add("expand[]", "downloads")
+	params.Add("expand[]", "likes")
+	params.Add("expand[]", "lastModified")
+
+	apiURL := fmt.Sprintf("%s/api/models?%s", strings.TrimRight(hfAPIBase, "/"), params.Encode())
+	client := &http.Client{Timeout: 20 * time.Second}
+	req, err := http.NewRequest("GET", apiURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Basalt-Manager/"+AppVersion)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf(tr("Hugging Face API status %d", "Hugging Face API Status %d"), resp.StatusCode)
+	}
+
+	var raw []struct {
+		ID           string `json:"id"`
+		Downloads    int    `json:"downloads"`
+		Likes        int    `json:"likes"`
+		LastModified string `json:"lastModified"`
+		Siblings     []struct {
+			RFilename string `json:"rfilename"`
+		} `json:"siblings"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		return nil, err
+	}
+
+	results := make([]HFRepoSummary, 0, len(raw))
+	for _, item := range raw {
+		if item.ID == "" {
+			continue
+		}
+		basaltCount := 0
+		for _, s := range item.Siblings {
+			if strings.HasSuffix(strings.ToLower(s.RFilename), ".basalt") {
+				basaltCount++
+			}
+		}
+		if basaltCount == 0 {
+			continue
+		}
+		author, name := "", item.ID
+		if parts := strings.SplitN(item.ID, "/", 2); len(parts) == 2 {
+			author, name = parts[0], parts[1]
+		}
+		results = append(results, HFRepoSummary{
+			RepoID:       item.ID,
+			Author:       author,
+			Name:         name,
+			Downloads:    item.Downloads,
+			Likes:        item.Likes,
+			LastModified: item.LastModified,
+			BasaltCount:  basaltCount,
+			URL:          "https://huggingface.co/" + item.ID,
+		})
+	}
+	return results, nil
 }
 
 func (a *App) CancelDownload() error {
@@ -424,7 +651,11 @@ func (a *App) CancelDownload() error {
 }
 
 func (a *App) DownloadModel(repoID, filename string) error {
-	repoID = strings.TrimSpace(repoID)
+	if norm := normalizeHFRepoInput(repoID); norm != "" {
+		repoID = norm
+	} else {
+		repoID = strings.TrimSpace(repoID)
+	}
 	filename = strings.TrimSpace(filename)
 	if repoID == "" || filename == "" {
 		return errors.New(tr("Repository or file name is missing.", "Repository oder Dateiname fehlt."))

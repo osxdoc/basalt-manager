@@ -10,6 +10,10 @@ export function CancelTune() {
   return window['go']['main']['App']['CancelTune']();
 }
 
+export function CheckForManagerUpdates() {
+  return window['go']['main']['App']['CheckForManagerUpdates']();
+}
+
 export function CheckForUpdates() {
   return window['go']['main']['App']['CheckForUpdates']();
 }
@@ -118,8 +122,16 @@ export function PreviewConfig(arg1) {
   return window['go']['main']['App']['PreviewConfig'](arg1);
 }
 
+export function RefreshCatalog() {
+  return window['go']['main']['App']['RefreshCatalog']();
+}
+
 export function RefreshVersion() {
   return window['go']['main']['App']['RefreshVersion']();
+}
+
+export function ReloadLocalModels() {
+  return window['go']['main']['App']['ReloadLocalModels']();
 }
 
 export function ResetModelTuning(arg1) {
@@ -174,6 +186,10 @@ export function ScanLocalModels() {
   return window['go']['main']['App']['ScanLocalModels']();
 }
 
+export function SearchHFBasaltModels(arg1, arg2) {
+  return window['go']['main']['App']['SearchHFBasaltModels'](arg1, arg2);
+}
+
 export function SetLanguage(arg1) {
   return window['go']['main']['App']['SetLanguage'](arg1);
 }
@@ -188,6 +204,10 @@ export function SetPaths(arg1, arg2) {
 
 export function StartBasaltUpdate() {
   return window['go']['main']['App']['StartBasaltUpdate']();
+}
+
+export function StartManagerUpdate() {
+  return window['go']['main']['App']['StartManagerUpdate']();
 }
 
 export function StartServer(arg1) {

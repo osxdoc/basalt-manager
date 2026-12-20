@@ -6,6 +6,8 @@ export function CancelDownload():Promise<void>;
 
 export function CancelTune():Promise<void>;
 
+export function CheckForManagerUpdates():Promise<main.ManagerReleaseInfo>;
+
 export function CheckForUpdates():Promise<main.ReleaseInfo>;
 
 export function CheckSetup():Promise<Array<main.SetupIssue>>;
@@ -60,7 +62,11 @@ export function OpenModelsDir():Promise<void>;
 
 export function PreviewConfig(arg1:main.ServerConfigForm):Promise<main.ConfigPreview>;
 
+export function RefreshCatalog():Promise<main.CatalogRefreshResult>;
+
 export function RefreshVersion():Promise<string>;
+
+export function ReloadLocalModels():Promise<Array<main.LocalModel>>;
 
 export function ResetModelTuning(arg1:string):Promise<void>;
 
@@ -88,6 +94,8 @@ export function SaveProbeOverrides(arg1:string,arg2:Record<string, any>):Promise
 
 export function ScanLocalModels():Promise<Array<main.LocalModel>>;
 
+export function SearchHFBasaltModels(arg1:string,arg2:string):Promise<Array<main.HFRepoSummary>>;
+
 export function SetLanguage(arg1:string):Promise<void>;
 
 export function SetMonitorPort(arg1:number):Promise<void>;
@@ -95,6 +103,8 @@ export function SetMonitorPort(arg1:number):Promise<void>;
 export function SetPaths(arg1:string,arg2:string):Promise<void>;
 
 export function StartBasaltUpdate():Promise<void>;
+
+export function StartManagerUpdate():Promise<void>;
 
 export function StartServer(arg1:main.ServerConfigForm):Promise<main.ServerTelemetry>;
 
