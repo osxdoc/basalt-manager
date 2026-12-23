@@ -20,6 +20,8 @@ export function ClearProbeOverrides(arg1:Array<string>):Promise<Record<string, R
 
 export function DeleteConfigProfile(arg1:string):Promise<void>;
 
+export function DeleteModel(arg1:string):Promise<void>;
+
 export function DownloadModel(arg1:string,arg2:string):Promise<void>;
 
 export function FetchHFFiles(arg1:string):Promise<Array<main.HFFile>>;

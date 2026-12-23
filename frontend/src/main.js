@@ -1,7 +1,7 @@
 import "./style.css";
 import { ADVANCED_SECTIONS, DEFAULT_ADVANCED_FORM, isAdvancedFieldModified } from "./optionsSchema.js";
 import {
-  CancelDownload, CancelTune, CheckForManagerUpdates, CheckForUpdates, ChooseBasaltDir, ChooseModelsDir, DownloadModel, FetchHFFiles, GetAutoInfo,
+  CancelDownload, CancelTune, CheckForManagerUpdates, CheckForUpdates, ChooseBasaltDir, ChooseModelsDir, DeleteModel, DownloadModel, FetchHFFiles, GetAutoInfo,
   GetInitialBundle, OpenBasaltBinDir, OpenExternalURL, OpenModelsDir, PreviewConfig, RefreshCatalog, ReloadLocalModels, ResetModelTuning, RunPipRequirements, CheckSetup, SaveFormState,
   SearchHFBasaltModels, SetMonitorPort, StartBasaltUpdate, StartManagerUpdate, StartServer, StartTuneMode, StopServer,
 } from "../wailsjs/go/main/App";
@@ -575,7 +575,7 @@ function modelHTML() {
   <div class="aside"><div class="columns"><canvas id="field" aria-hidden="true"></canvas>
     <button class="power ${phase === "running" ? "on" : phase === "idle" ? "" : "busy"}" data-act="power" ${phase === "stopping" || (state.tune?.active && phase !== "testing") ? "disabled" : ""}${tipAttr(phase === "running" ? tr("Stops the Basalt server and frees VRAM and RAM.", "Stoppt den Basalt-Server und gibt VRAM und RAM wieder frei.") : phase === "loading" || phase === "testing" ? tr("Cancels the current start or test run.", "Bricht den aktuellen Start oder Testlauf ab.") : tr("Starts the Basalt server with this model and its active settings.", "Startet den Basalt-Server mit diesem Modell und den aktiven Einstellungen."))}>${label}</button></div>
     ${phase === "running" ? `${legendHTML()}<div class="actions"><button class="btn primary" data-act="chat"${tipAttr(tr("Opens Basalt's built-in chat page in your browser.", "Öffnet die eingebaute Basalt-Chatseite im Browser."))}>${tr("Open chat", "Chat öffnen")}</button><button class="btn outline" data-act="view" data-arg="live"${tipAttr(tr("Shows live GPU/expert utilization and recent API requests inside the manager.", "Zeigt Live-Auslastung, Experten-Verteilung und API-Anfragen direkt im Manager."))}>${tr("Live view", "Live-Ansicht")}</button></div>` : ""}
-    <div class="actions links">${fieldReduced() ? "" : `<button class="link" data-act="pauseField"${tipAttr(tr("Pauses or resumes the CPU-drawn column animation around the button.", "Pausiert oder startet die CPU-gezeichnete Animation rund um den Button."))}>${fieldPaused() ? tr("Resume animation", "Animation fortsetzen") : tr("Pause animation", "Animation anhalten")}</button>`}<button class="link" data-act="log"${tipAttr(tr("Shows the live output and messages from basalt.exe.", "Zeigt die Live-Ausgaben und Meldungen von basalt.exe."))}>${tr("Show log", "Protokoll anzeigen")}</button></div></div></div>`;
+    <div class="actions links">${fieldReduced() ? "" : `<button class="link" data-act="pauseField"${tipAttr(tr("Pauses or resumes the CPU-drawn column animation around the button.", "Pausiert oder startet die CPU-gezeichnete Animation rund um den Button."))}>${fieldPaused() ? tr("Resume animation", "Animation fortsetzen") : tr("Pause animation", "Animation anhalten")}</button>`}<button class="link" data-act="log"${tipAttr(tr("Shows the live output and messages from basalt.exe.", "Zeigt die Live-Ausgaben und Meldungen von basalt.exe."))}>${tr("Show log", "Protokoll anzeigen")}</button><button class="link" data-act="deleteModel" ${phase === "idle" && !state.tune?.active ? "" : "disabled"}${tipAttr(tr("Deletes this model from the SSD. You are asked first.", "Löscht dieses Modell von der SSD. Du wirst vorher gefragt."))}>${tr("Delete model", "Modell löschen")}</button></div></div></div>`;
 }
 
 function downloadBarHTML(d) {
@@ -1012,6 +1012,25 @@ const actions = {
       await refreshAuto(m.path);
       toast(tr("Learned values reset.", "Gelernte Werte zurückgesetzt."));
     }
+  },
+  async deleteModel() {
+    const m = modelAt(state.selected);
+    if (!m || phaseOf(m) !== "idle") return;
+    const size = gbExact(m.sizeGb);
+    const parts = m.partsCount > 1 ? tr(` in ${m.partsCount} files`, ` in ${m.partsCount} Dateien`) : "";
+    const yes = await ask({
+      title: tr(`Delete ${displayName(m)}?`, `${displayName(m)} löschen?`),
+      text: tr(`${m.fileName}\n${size} GB${parts} will be deleted from the SSD for good, not moved to the recycle bin. The measured speeds and learned values for this model are removed too.\n\nTo use it again, you have to download it again.`, `${m.fileName}\n${size} GB${parts} werden endgültig von der SSD gelöscht, nicht in den Papierkorb verschoben. Auch die Messwerte und gelernten Werte zu diesem Modell werden entfernt.\n\nWillst du es wieder nutzen, musst du es neu herunterladen.`),
+      ok: tr("Delete for good", "Endgültig löschen"),
+    });
+    if (!yes) return;
+    try {
+      await DeleteModel(m.path);
+      toast(tr(`${displayName(m)} was deleted. ${size} GB are free again.`, `${displayName(m)} wurde gelöscht. ${size} GB sind wieder frei.`));
+    } catch (err) {
+      toast(String(err));
+    }
+    render();
   },
   pauseField() { pauseField(!fieldPaused()); render(); },
   log() { state.logOpen = !state.logOpen; render(); $("#log-box").scrollTop = 1e9; },

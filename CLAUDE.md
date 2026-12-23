@@ -50,6 +50,7 @@ wails dev                                       # live dev with frontend hot rel
   - `live_control.go`: calls the running server's HTTP routes (load/unload, VRAM, trace, cache clear, sleep).
   - `webui_proxy.go`: a local proxy for the embedded WebUI that injects the API key.
   - `catalog.go`: the model catalog and Hugging Face downloads, with hardware-fit hints. `CatalogHint.Pack` fills in a download page that `docs\models\models.json` leaves empty (Muse Glimmer in v0.10.0).
+  - `delete_model.go`: deletes a model from the models folder, all parts or none (rename first, then remove). The interface asks before.
   - `hardware.go`: GPU and RAM detection via `nvidia-smi`, plus server telemetry polling.
   - `updater.go`: installs GitHub releases in place and keeps the protected files under `tools\`.
 

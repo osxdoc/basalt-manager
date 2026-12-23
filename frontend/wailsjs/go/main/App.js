@@ -38,6 +38,10 @@ export function DeleteConfigProfile(arg1) {
   return window['go']['main']['App']['DeleteConfigProfile'](arg1);
 }
 
+export function DeleteModel(arg1) {
+  return window['go']['main']['App']['DeleteModel'](arg1);
+}
+
 export function DownloadModel(arg1, arg2) {
   return window['go']['main']['App']['DownloadModel'](arg1, arg2);
 }

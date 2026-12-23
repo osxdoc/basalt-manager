@@ -4,6 +4,10 @@ All notable changes to Basalt Manager are documented in this file.
 
 ## [Unreleased]
 
+## [2.14.0] - 2026-12-23
+
+- **Delete models:** The model page has a new **Delete model** link. After a question it deletes the model for good, with all its parts, measured speeds and learned values. A running model, or one that another program uses, is not deleted.
+
 ## [2.13.1] - 2026-12-23
 
 - **Dense models:** For models without experts, such as Muse Glimmer 1.5, the test run only measures the speed. It no longer tries CPU threads there, and the texts no longer mention an expert split.

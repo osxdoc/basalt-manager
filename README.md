@@ -12,6 +12,7 @@ A Windows desktop app for the [Basalt](https://github.com/jesdga95/basalt) infer
 - **Test run:** Measures several settings with short to very long texts and keeps the fastest.
 - **Checks before the start:** Values that a model refuses or that do not fit on the card are adjusted and explained in the log.
 - **Downloads models:** The catalog shows which models fit your hardware and downloads them from Hugging Face. You can refresh the model list straight from GitHub (`jesdga95/basalt`) and rescan your local models folder anytime.
+- **Deletes models:** Remove a model you no longer need from the model page. The manager asks first.
 - **Hugging Face search & direct downloads:** Browse and sort all `.basalt` model repositories on Hugging Face, or paste any `owner/repo` or URL to inspect and download its files directly.
 - **Updates Basalt & Basalt Manager:** New versions of both the Basalt engine and Basalt Manager (`osxdoc/basalt-manager`) are checked automatically, verified by SHA-256 and installed in place. Your models and settings are kept.
 - **Chat and live view:** Both open straight from the manager.
