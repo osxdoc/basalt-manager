@@ -35,6 +35,40 @@ func parseMultiPartBasalt(fileName string) (base string, partNum int, isMulti bo
 	return strings.ToLower(m[1]), n, true
 }
 
+// modelPlan asks the engine for its memory plan of one model on the first card.
+func modelPlan(exe, path, reclaimSpec string, extra ...string) map[string]interface{} {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	args := append([]string{"--model", path, "--serve", "--gpu", "0"}, extra...)
+	if reclaimSpec != "" {
+		args = append(args, "--plan-reclaim-mib", reclaimSpec)
+	}
+	cmd := exec.CommandContext(ctx, exe, append(args, "--gpu-plan")...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
+	out, err := cmd.Output()
+	var plan map[string]interface{}
+	if err != nil || json.Unmarshal(out, &plan) != nil {
+		return nil
+	}
+	return plan
+}
+
+// drafterMinContext: with less context than this beside the drafter, a dense
+// model runs without it, if that at least doubles the context.
+const drafterMinContext = 65536
+
+// drafterTooBig compares the engine's plans with and without the drafter.
+func drafterTooBig(with, without *ModelPlanSummary, kv string) bool {
+	starts := func(p *ModelPlanSummary) int {
+		if p == nil {
+			return 0
+		}
+		return p.LargestContext[kv].Starts
+	}
+	w, wo := starts(with), starts(without)
+	return w < drafterMinContext && wo > 0 && wo >= w*2
+}
+
 func parsePlanKVAndMemory(plan map[string]interface{}) ([]string, string, *ModelPlanSummary) {
 	var supportedKV []string
 	var defaultKV string
@@ -533,33 +567,33 @@ func (a *App) ScanLocalModels() []LocalModel {
 			}
 
 			if fileExists(exe) {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				planArgs := []string{"--model", fullPath, "--serve", "--gpu", "0"}
-				if reclaimSpec != "" {
-					planArgs = append(planArgs, "--plan-reclaim-mib", reclaimSpec)
-				}
-				planArgs = append(planArgs, "--gpu-plan")
-				cmd := exec.CommandContext(ctx, exe, planArgs...)
-				cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
-				out, err := cmd.Output()
-				cancel()
-				if err == nil && len(out) > 0 {
-					var plan map[string]interface{}
-					if json.Unmarshal(out, &plan) == nil {
-						if arch, ok := plan["arch"].(string); ok && arch != "" {
-							lm.Arch = arch
+				if plan := modelPlan(exe, fullPath, reclaimSpec); plan != nil {
+					if arch, ok := plan["arch"].(string); ok && arch != "" {
+						lm.Arch = arch
+					}
+					if name, ok := plan["model"].(string); ok && name != "" {
+						lm.ModelName = name
+					}
+					if sp, ok := plan["spec"].(float64); ok {
+						lm.SpecDefault = int(sp)
+					}
+					supportedKV, defaultKV, summary := parsePlanKVAndMemory(plan)
+					lm.SupportedKV = supportedKV
+					lm.DefaultKV = defaultKV
+					lm.PlanSummary = summary
+					lm.PlanRaw = plan
+					if lm.Arch == "museglimmer" && lm.SpecDefault > 0 {
+						// A dense model has nothing to move to RAM: the drafter competes
+						// with the context for the card. Plan both ways, with pictures.
+						_, _, with := parsePlanKVAndMemory(modelPlan(exe, fullPath, reclaimSpec, "--vision"))
+						_, _, without := parsePlanKVAndMemory(modelPlan(exe, fullPath, reclaimSpec, "--vision", "--spec", "0"))
+						kv := lm.BestKV("auto", false)
+						if with != nil {
+							lm.PlanSummary = with
 						}
-						if name, ok := plan["model"].(string); ok && name != "" {
-							lm.ModelName = name
+						if drafterTooBig(with, without, kv) {
+							lm.DrafterTooBig, lm.PlanSummary = true, without
 						}
-						if sp, ok := plan["spec"].(float64); ok {
-							lm.SpecDefault = int(sp)
-						}
-						supportedKV, defaultKV, summary := parsePlanKVAndMemory(plan)
-						lm.SupportedKV = supportedKV
-						lm.DefaultKV = defaultKV
-						lm.PlanSummary = summary
-						lm.PlanRaw = plan
 					}
 				}
 			}

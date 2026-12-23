@@ -9,7 +9,7 @@ import (
 
 const (
 	AppTitle               = "Basalt Manager"
-	AppVersion             = "2.12.0"
+	AppVersion             = "2.13.0"
 	GitHubRepo             = "jesdga95/basalt"
 	GitHubLatestAPI        = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
 	GitHubReleasesAPI      = "https://api.github.com/repos/" + GitHubRepo + "/releases?per_page=6"
@@ -122,6 +122,17 @@ var communityCatalogEntries = []CatalogEntryRaw{
 		Pack:         "https://huggingface.co/florian862-art/DeepSeek-V4.1-Flash-1017-STQ-Basalt",
 		Guide:        "deepseek41.md",
 	},
+	{
+		ID:           "Muse-Glimmer-1.5-30B-STQ",
+		Name:         "Muse Glimmer 1.5 STQ-Trellis (12/16/24 GB VRAM)",
+		Type:         "dense",
+		MaxContext:   1048576,
+		Input:        []string{"text", "image", "video"},
+		MaxGPUs:      8,
+		ExpertsInRAM: false,
+		Pack:         "https://huggingface.co/florian862-art/Muse-Glimmer-1.5-30B-STQ-Basalt",
+		Guide:        "museglimmer.md",
+	},
 }
 
 var catalogHints = map[string]CatalogHint{
@@ -131,7 +142,7 @@ var catalogHints = map[string]CatalogHint{
 		Note:        "Top all-rounder and coding (DFlash 2 / MTP / DMTP, 1M ctx, vision/video, PLE in RAM). NVFP4 (34.4 GB) is ideal for 16 GB VRAM + 48-64 GB RAM; 8-bit MXFP8 for 32-96 GB VRAM (peer too). Tip for 16 GB VRAM: see also Qwen4 STQ-Trellis (all experts in VRAM).",
 	},
 	"Qwen4-35B-A3B-STQ": {
-		SizeGB: 26.6, MinVRAMGB: 8, RecRAMGB: 24,
+		SizeGB: 28.5, MinVRAMGB: 8, RecRAMGB: 24,
 		DefaultFile: "Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt",
 		Note:        "Officially documented STQ-Trellis (v8) community packs by florian862-art (1.5–4.0 bpw per expert, Q8 trunk, DFlash 2 + MTP + vision/video). 3.000bpw-16GB (11.39 GiB experts) fits almost completely in 16 GB VRAM (256K ctx with --kv nvfp4). Variants for 16 GB, 12 GB and 8 GB VRAM (single GPU).",
 	},
@@ -176,12 +187,12 @@ var catalogHints = map[string]CatalogHint{
 		Note:        "Dense, fits 100% in 16 GB VRAM (up to ~192K ctx with --kv fp8, no RAM offload, text only).",
 	},
 	"Qwen3.8-27B": {
-		SizeGB: 18.4, MinVRAMGB: 24, RecRAMGB: 24,
+		SizeGB: 21.2, MinVRAMGB: 24, RecRAMGB: 24,
 		DefaultFile: "Qwen3.8-27B-QUASAR-NVFP4.basalt",
 		Note:        "Dense without RAM offload: 16.0 GiB VRAM with DFlash-2 (14.0 GiB without) + KV cache. Not usable on a 16 GB desktop GPU -> needs >= 24 GB VRAM.",
 	},
 	"Qwen3.6-35B-A3B": {
-		SizeGB: 21.1, MinVRAMGB: 24, RecRAMGB: 32,
+		SizeGB: 22.6, MinVRAMGB: 24, RecRAMGB: 32,
 		DefaultFile: "Qwen3.6-35B-A3B-NVFP4.basalt",
 		Note:        "GPU only (no RAM expert tier in Basalt) -> needs >= 24 GB VRAM. On 16 GB, use Qwen4-35B-A3B instead.",
 	},
@@ -218,9 +229,24 @@ var catalogHints = map[string]CatalogHint{
 	"Muse-Glimmer-1.5-30B": {
 		SizeGB: 19.3, MinVRAMGB: 24, RecRAMGB: 32,
 		DefaultFile: "Muse-Glimmer-1.5-30B-NVFP4.basalt",
-		Note:        "New in Basalt v0.10.0: Meta's dense 30B model (NVFP4, 1M context, vision/video with --vision dynamic, DFlash-2 drafter --spec 16, up to 64 slots, --kv nvfp4). 14.6 GiB of weights plus 1.7 GiB of drafter must fit on the card, no RAM offload: needs >= 24 GB VRAM or two 16 GB cards (--gpu-mode split).",
+		Note:        "New in Basalt v0.10.0: Meta's dense 30B model (NVFP4, 1M context, vision/video with --vision dynamic, DFlash-2 drafter --spec 16, up to 64 slots, --kv nvfp4). 14.6 GiB of weights plus 1.7 GiB of drafter must fit on the card, no RAM offload: needs >= 24 GB VRAM or two 16 GB cards (--gpu-mode split). For one 12 or 16 GB card see Muse Glimmer STQ.",
 		Pack:        "https://huggingface.co/jesdga/Muse-Glimmer-1.5-Basalt",
 	},
+	"Muse-Glimmer-1.5-30B-STQ": {
+		SizeGB: 13.3, MinVRAMGB: 12, RecRAMGB: 16,
+		DefaultFile: "Muse-Glimmer-1.5-30B-STQ-2.50bpw-Attn3.00.basalt",
+		Note:        "Officially documented dense STQ packs by florian862-art (Basalt v0.11.0). 2.50bpw fits on a 16 GB card under Windows with drafter and pictures, 3.00bpw and 3.50bpw only without the drafter (--spec 0). 2.00bpw for 12 GB, 3.50bpw for 24 GB. Dense, no RAM offload.",
+	},
+}
+
+// packSizesGB: download sizes (GB) of packs the catalog picks for other hardware
+// than the one in catalogHints.
+var packSizesGB = map[string]float64{
+	"Qwen3.8-FN-NVFP4-DQ6_K.basalt":                    131.7,
+	"Qwen4-35B-A3B-STQ-2.750bpw-12GB.basalt":           27.5,
+	"Qwen4-35B-A3B-STQ-2.500bpw-8GB.basalt":            26.5,
+	"Muse-Glimmer-1.5-30B-STQ-2.00bpw-Attn2.50.basalt": 11.7,
+	"Muse-Glimmer-1.5-30B-STQ-3.50bpw-Attn4.00.basalt": 16.5,
 }
 
 // AppState matches the existing manager_state.json format for 100% compatibility.
@@ -270,6 +296,7 @@ type LocalModel struct {
 	Arch                  string                 `json:"arch"`
 	ModelName             string                 `json:"modelName"`
 	SpecDefault           int                    `json:"specDefault"`
+	DrafterTooBig         bool                   `json:"drafterTooBig,omitempty"` // the card holds a useful context only without the drafter
 	SupportedKV           []string               `json:"supportedKv,omitempty"`
 	DefaultKV             string                 `json:"defaultKv,omitempty"`
 	SupportsPLE           bool                   `json:"supportsPle"`

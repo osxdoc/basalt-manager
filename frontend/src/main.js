@@ -109,6 +109,7 @@ const NOTES = {
   "Inkling-2-Mini": tr("For coding and tools, understands pictures.", "Für Programmieren und Werkzeuge, versteht Bilder."),
   "Qwen3.8-Flash-Next": tr("Large, understands pictures and videos.", "Groß, versteht Bilder und Videos."),
   "Mistral-5-Nano": tr("Large, understands pictures.", "Groß, versteht Bilder."),
+  "Muse-Glimmer-1.5-30B-STQ": tr("Muse Glimmer in a smaller pack that fits on one card. Understands pictures and videos.", "Muse Glimmer, kleiner gepackt, passt auf eine Karte. Versteht Bilder und Videos."),
   "Muse-Glimmer-1.5-30B": tr("Fast, understands pictures and videos.", "Schnell, versteht Bilder und Videos."),
 };
 

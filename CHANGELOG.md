@@ -4,6 +4,12 @@ All notable changes to Basalt Manager are documented in this file.
 
 ## [Unreleased]
 
+## [2.13.0] - 2026-12-23
+
+- **Muse Glimmer 1.5 STQ in the recommendations:** Smaller packs that fit on one 12, 16 or 24 GB card. The manager picks the pack for your card.
+- **Drafter for Muse Glimmer:** If Basalt's memory plan leaves too little context beside the drafter, the manager turns the drafter off and says so under **Details**.
+- **Download sizes corrected:** Qwen4 35B STQ (all three sizes), Qwen3.8 27B and Qwen3.6 35B were shown too small.
+
 ## [2.12.0] - 2026-12-23
 
 - **Long-text test checks the RAM:** If a RAM budget is stored for the model, the test also runs without it. The budget is removed only if the model is clearly faster twice and enough RAM stays free.

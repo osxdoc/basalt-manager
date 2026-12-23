@@ -139,6 +139,9 @@ func defaultChoice(m LocalModel, hw HardwareInfo) ModelOverride {
 	} else if m.Arch == "mistral5" && ((vramGB > 0 && vramGB <= 20) || (ramGB > 0 && ramGB <= 64)) {
 		// Each Mistral 5 slot takes 201 MiB of DeltaProduct state in VRAM.
 		c.Slots = 1
+	} else if m.Arch == "museglimmer" && vramGB > 0 && vramGB <= 18 {
+		// Dense: every slot's caches take room from the context.
+		c.Slots = 1
 	} else if m.Arch == "inkling2" && vramGB > 0 && vramGB <= 18 {
 		// Each additional Inkling 2 slot adds graph headroom in VRAM.
 		c.Slots = 2
@@ -227,7 +230,11 @@ func (a *App) autoForm(form ServerConfigForm) ServerConfigForm {
 
 	tight := isTightRAM(m, hw)
 	setStr("kv", &form.KV, "auto")
-	setStr("drafter", &form.Drafter, "auto")
+	drafter := "auto"
+	if m.DrafterTooBig && !isMultiGPUSpec(form.GPU) && strings.TrimSpace(form.Spec) == "" {
+		drafter = "off"
+	}
+	setStr("drafter", &form.Drafter, drafter)
 	// Leave vram-reserve-mib unset (0) so Basalt v0.10.0 applies each model's own
 	// calibrated default (512 MiB Mistral, 700/300 MiB Qwen4, 1024 MiB Gemma/Inkling/Muse).
 	setInt("vramReserveMib", &form.VRAMReserveMiB, 0)
@@ -493,6 +500,9 @@ func describeConfig(m LocalModel, cfg map[string]interface{}, ms *Measurement) [
 	}
 	if kv, ok := e["kv"].(string); ok && kv != "" {
 		items = append(items, tr("Context format ", "Kontextformat ")+kv)
+	}
+	if sp, ok := toInt(e["spec"]); ok && sp == 0 && m.DrafterTooBig {
+		items = append(items, tr("Drafter off, because it leaves too little room for the context on this card", "Drafter aus, weil auf dieser Karte sonst zu wenig Platz für den Kontext bleibt"))
 	}
 	if rd, ok := e["relaxed-drafting"]; ok {
 		items = append(items, fmt.Sprintf(tr("Relaxed drafting active (threshold %v)", "Relaxed Drafting aktiv (Schwelle %v)"), rd))

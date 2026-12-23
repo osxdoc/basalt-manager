@@ -99,6 +99,14 @@ func recommendedDefaultFile(entryID string, hint CatalogHint, hw HardwareInfo) s
 			return "Qwen4-35B-A3B-STQ-2.750bpw-12GB.basalt"
 		}
 		return "Qwen4-35B-A3B-STQ-2.500bpw-8GB.basalt"
+	case "Muse-Glimmer-1.5-30B-STQ":
+		if vramGB >= 20 {
+			return "Muse-Glimmer-1.5-30B-STQ-3.50bpw-Attn4.00.basalt"
+		}
+		if vramGB >= 16 {
+			return "Muse-Glimmer-1.5-30B-STQ-2.50bpw-Attn3.00.basalt"
+		}
+		return "Muse-Glimmer-1.5-30B-STQ-2.00bpw-Attn2.50.basalt"
 	}
 	return hint.DefaultFile
 }
@@ -194,6 +202,19 @@ func isCatalogEntryInstalled(entryID, defaultFile string, localNames []string) b
 				!strings.Contains(normLn, "abliterated") &&
 				!strings.Contains(normLn, "uncensored") &&
 				!strings.Contains(normLn, "heretic") {
+				return true
+			}
+		}
+		return false
+	case "Muse-Glimmer-1.5-30B-STQ", "Muse-Glimmer-1.5-30B":
+		// Only the packs of the two listed repositories; there are many finetunes.
+		wantSTQ := entryID == "Muse-Glimmer-1.5-30B-STQ"
+		for _, ln := range localNames {
+			normLn := normName(ln)
+			if wantSTQ && strings.HasPrefix(normLn, "museglimmer1530bstq") && strings.Contains(normLn, "bpwattn") {
+				return true
+			}
+			if !wantSTQ && strings.HasPrefix(normLn, "museglimmer1530bnvfp4") {
 				return true
 			}
 		}
@@ -320,18 +341,9 @@ func (a *App) buildCatalogFromEntries(entries []CatalogEntryRaw, hw HardwareInfo
 
 		fitText, fitLevel := a.hardwareFitFor(entry, hw)
 		defaultFile := recommendedDefaultFile(entry.ID, hint, hw)
-		if entry.ID == "Qwen3.8-Flash-Next" && nominalRAMGB(hw.RAMTotalGB) >= 96 {
-			sizeGB = 131.7
-			sizeLabel = "131.7 GB"
-		} else if entry.ID == "Qwen4-35B-A3B-STQ" {
-			switch defaultFile {
-			case "Qwen4-35B-A3B-STQ-2.750bpw-12GB.basalt":
-				sizeGB = 25.6
-				sizeLabel = "25.6 GB"
-			case "Qwen4-35B-A3B-STQ-2.500bpw-8GB.basalt":
-				sizeGB = 24.7
-				sizeLabel = "24.7 GB"
-			}
+		if gb, ok := packSizesGB[defaultFile]; ok {
+			sizeGB = gb
+			sizeLabel = fmt.Sprintf("%.1f GB", gb)
 		}
 
 		installed := isCatalogEntryInstalled(entry.ID, defaultFile, localNames)

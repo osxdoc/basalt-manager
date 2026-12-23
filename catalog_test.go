@@ -240,3 +240,77 @@ func TestSearchHFBasaltModelsAndFetchFiles(t *testing.T) {
 		t.Fatalf("unexpected second file: %+v", files[1])
 	}
 }
+
+func TestMuseGlimmerSTQCatalog(t *testing.T) {
+	entries := []CatalogEntryRaw{{ID: "Muse-Glimmer-1.5-30B", Name: "Muse Glimmer 1.5", Type: "dense", MaxContext: 1048576, Pack: "https://huggingface.co/jesdga/Muse-Glimmer-1.5-Basalt"}}
+	for _, c := range []struct {
+		vramMiB int
+		file    string
+		size    float64
+		fit     string
+	}{
+		{8192, "Muse-Glimmer-1.5-30B-STQ-2.00bpw-Attn2.50.basalt", 11.7, "no"},
+		{12288, "Muse-Glimmer-1.5-30B-STQ-2.00bpw-Attn2.50.basalt", 11.7, "ideal"},
+		{16303, "Muse-Glimmer-1.5-30B-STQ-2.50bpw-Attn3.00.basalt", 13.3, "ideal"},
+		{24576, "Muse-Glimmer-1.5-30B-STQ-3.50bpw-Attn4.00.basalt", 16.5, "ideal"},
+	} {
+		hw := HardwareInfo{GPU: GPUInfo{TotalMiB: c.vramMiB}, RAMTotalGB: 64}
+		local := []LocalModel{{FileName: "Muse-Glimmer-1.5-30B-STQ-2.50bpw-Attn3.00.basalt"}}
+		found := false
+		for _, it := range (&App{}).buildCatalogFromEntries(entries, hw, local) {
+			switch it.ID {
+			case "Muse-Glimmer-1.5-30B-STQ":
+				found = true
+				if it.DefaultFile != c.file || it.SizeGB != c.size || it.FitLevel != c.fit || !it.Installed || it.RepoID != "florian862-art/Muse-Glimmer-1.5-30B-STQ-Basalt" {
+					t.Errorf("%d MiB: %+v", c.vramMiB, it)
+				}
+			case "Muse-Glimmer-1.5-30B":
+				if it.Installed {
+					t.Error("the STQ pack is not the official one")
+				}
+			}
+		}
+		if !found {
+			t.Error("Muse Glimmer STQ is missing")
+		}
+	}
+}
+
+func TestDrafterTooBig(t *testing.T) {
+	plan := func(n int) *ModelPlanSummary {
+		return &ModelPlanSummary{LargestContext: map[string]ContextLimitInfo{"int8": {Starts: n}}}
+	}
+	for _, c := range []struct {
+		with, without *ModelPlanSummary
+		want          bool
+	}{
+		{plan(16384), plan(262144), true},
+		{nil, plan(131072), true}, // does not start with the drafter
+		{plan(196608), plan(500000), false},
+		{nil, nil, false}, // does not fit at all
+	} {
+		if got := drafterTooBig(c.with, c.without, "int8"); got != c.want {
+			t.Errorf("%+v / %+v: %v", c.with, c.without, got)
+		}
+	}
+}
+
+func TestDrafterOffWhenTooBig(t *testing.T) {
+	dir := t.TempDir()
+	m := museModel(dir)
+	m.DrafterTooBig = true
+	m.PlanSummary = &ModelPlanSummary{LargestContext: map[string]ContextLimitInfo{"int8": {Starts: 200000}}}
+	a := &App{basaltDir: dir, localModels: []LocalModel{m}, hwInfo: HardwareInfo{GPU: GPUInfo{TotalMiB: 16303}, RAMTotalGB: 64}}
+	form := a.autoForm(ServerConfigForm{Preset: autoPreset, SelectedModelPaths: []string{m.Path}, Port: 8080})
+	cfg, err := a.buildConfigMap(form, filepath.Join(dir, "configs", "x.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := cfg["models"].([]map[string]interface{})[0]
+	if e["spec"] != 0 || e["max-context"] != 131072 || e["max-running"] != nil {
+		t.Errorf("got spec %v, context %v, slots %v", e["spec"], e["max-context"], e["max-running"])
+	}
+	if form := a.autoForm(ServerConfigForm{Preset: autoPreset, SelectedModelPaths: []string{m.Path}, GPU: "0,1"}); form.Drafter != "auto" {
+		t.Error("two cards have room for the drafter")
+	}
+}
