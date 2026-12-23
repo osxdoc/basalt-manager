@@ -137,3 +137,90 @@ func TestResetModelTuning(t *testing.T) {
 		t.Error("b.basalt must remain untouched")
 	}
 }
+
+func TestParseSSDExperts(t *testing.T) {
+	if v, ok := parseSSDExperts("[server] warning: 1827 experts on SSD (5.7 GiB) · free 5.7 GiB RAM, or --gpu 0,1 --gpu-mode peer"); !ok || v != 5.7 {
+		t.Errorf("got %v %v", v, ok)
+	}
+	if v, ok := parseSSDExperts("[server] warning: 1 expert on SSD (512 MiB)"); !ok || v != 0.5 {
+		t.Errorf("MiB: got %v %v", v, ok)
+	}
+	if _, ok := parseSSDExperts("[server] placed   ram 47.7GiB 5.2s"); ok {
+		t.Error("no experts on the SSD here")
+	}
+}
+
+func TestRAMTooTight(t *testing.T) {
+	noBudget := tuneSetting{NoBudget: true}
+	for _, c := range []struct {
+		name          string
+		set           tuneSetting
+		free, current float64
+		want          bool
+	}{
+		{"no budget, 0.9 GiB above the guard", noBudget, 2.9, 2.9, true},
+		{"no budget, plenty free", noBudget, 5.1, 2.9, false},
+		{"no budget, not measured", noBudget, 0, 2.9, true},
+		{"same RAM as the current setting", tuneSetting{ExpertCache: 900}, 2.9, 2.9, false},
+		{"clearly more RAM than the current one", tuneSetting{ExpertCache: 900}, 2.3, 2.9, true},
+		{"the current setting itself", tuneSetting{}, 2.9, 0, false},
+	} {
+		if got := ramTooTight(c.set, c.free, c.current, 2048); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
+	}
+}
+
+func TestPickVariantSkipsUnusable(t *testing.T) {
+	pt := []TunePoint{{1000, 100, 10}}
+	vs := []TuneVariant{
+		{Points: pt, Seconds: 100},
+		{Points: pt, Seconds: 50, NoBudget: true, RAMTight: true},
+		{Points: pt, Seconds: 40, NoVision: true},
+	}
+	if got := pickVariant(vs); got != 0 {
+		t.Errorf("tight RAM or no pictures must not win, got %d", got)
+	}
+	vs[1].RAMTight = false
+	if got := pickVariant(vs); got != 1 {
+		t.Errorf("without the budget is faster and safe, got %d", got)
+	}
+	if !confirmsWin(vs[0], vs[1]) {
+		t.Error("second round")
+	}
+	vs[1].RAMTight = true
+	if confirmsWin(vs[0], vs[1]) {
+		t.Error("too little RAM in the second round must not confirm")
+	}
+}
+
+func TestWorthWithoutVision(t *testing.T) {
+	if worthWithoutVision(0) || !worthWithoutVision(2.1) || worthWithoutVision(20) {
+		t.Error("only a gap the picture encoder could fill counts")
+	}
+	if got := writeTPS([]TunePoint{{1, 1, 60}, {1, 1, 30}}); got != 40 {
+		t.Errorf("writeTPS = %v", got)
+	}
+}
+
+func TestFormWithoutVision(t *testing.T) {
+	m := LocalModel{FileName: "a.basalt"}
+	form := ServerConfigForm{Vision: "dynamic", MediaCache: true, ModelOverrides: map[string]ModelOverride{"a.basalt": {Vision: "dynamic", Slots: 1}}}
+	got := formWithoutVision(form, m)
+	if got.Vision != "off" || got.ModelOverrides["a.basalt"].Vision != "off" || got.ModelOverrides["a.basalt"].Slots != 1 {
+		t.Errorf("got %+v", got.ModelOverrides)
+	}
+	if form.ModelOverrides["a.basalt"].Vision != "dynamic" {
+		t.Error("the user's form must stay as it is")
+	}
+}
+
+func TestRefusedCacheLimit(t *testing.T) {
+	msg := "Basalt could not continue. Mistral-5-Nano did not load: mistral5: --expert-cache 2262: only 47 per layer fit (8.84 GiB free, 512 MiB reserve); use a smaller value or auto"
+	if n, ok := refusedCacheLimit(msg); !ok || n != 47 {
+		t.Errorf("got %d %v", n, ok)
+	}
+	if _, ok := refusedCacheLimit("Timed out waiting for Basalt."); ok {
+		t.Error("another failure is not a limit")
+	}
+}

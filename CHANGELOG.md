@@ -4,6 +4,14 @@ All notable changes to Basalt Manager are documented in this file.
 
 ## [Unreleased]
 
+## [2.12.0] - 2026-12-23
+
+- **Long-text test checks the RAM:** If a RAM budget is stored for the model, the test also runs without it. The budget is removed only if the model is clearly faster twice and enough RAM stays free.
+- **Missing RAM is shown:** The test reads from Basalt's log how many experts are on the SSD and says how much RAM is missing.
+- **Pictures as a hint:** If the picture encoder is what keeps experts out of RAM, the test measures the model without pictures and shows the difference. It never turns pictures off.
+- **Free RAM is measured:** Each tried setting shows how much RAM stayed free. Settings that leave too little are not used.
+- **No hopeless tries:** Once Basalt refuses an `expert-cache` value because it does not fit on the card, larger values are skipped.
+
 ## [2.11.0] - 2026-12-23
 
 - **Checked with Basalt v0.11.0:** New expert options `kv-disk`, `vision-cache-mib`, `conversation-cache-park-mode` and `conversation-cache-page-lock`. `prompt-cache-every` now shows its new default, 0 (off).

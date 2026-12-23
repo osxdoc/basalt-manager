@@ -62,7 +62,7 @@ func TestLanguageChoiceIsSavedAndUsed(t *testing.T) {
 	if err := a.SetLanguage("de"); err != nil {
 		t.Fatal(err)
 	}
-	if got := tuneLabel(0); got != "Standard-Aufteilung" {
+	if got := tuneLabel(tuneSetting{}); got != "Standard-Aufteilung" {
 		t.Fatalf("German text expected, got %q", got)
 	}
 	germanUI.Store(false)

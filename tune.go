@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -27,6 +28,8 @@ import (
 //     pool-workers (all MoE), prefill-cpu-share and adapt-swaps (qwen4exp).
 //   - "full": starts the model on a temporary port, reads short/long/very long texts
 //     and tunes expert-cache for cards where prompt buffers compete with experts.
+//     It also tries the model without a stored RAM budget, watches how much RAM
+//     stays free, and measures what turning pictures off would bring.
 //
 // In both modes a challenger must beat the baseline by at least tuneMinGain (5%)
 // and win again in a reversed-order confirmation round (AB/BA) before being saved.
@@ -38,6 +41,14 @@ const (
 	tuneAnswerTokens = 400
 	tuneWarmupTokens = 12000
 	tuneMinGain      = 0.05 // a variant must beat the current setting by this much
+
+	tuneRAMMarginGiB    = 1.5  // free RAM above the engine's guard that a setting without a RAM budget must leave
+	tuneRAMSlackGiB     = 0.5  // how much less free RAM than the current setting another one may leave when RAM is tight
+	tuneDefaultRAMGuard = 4096 // MiB, when the config names no ram-reserve-mib
+	// The picture encoder holds about 3 GiB of RAM. With more experts than this on
+	// the SSD, turning pictures off would not bring all of them into RAM.
+	tuneVisionRAMGiB = 4.0
+	tuneVisionGain   = 0.2 // measured once, so only a big difference is worth a hint
 )
 
 // TunePoint is one measured request.
@@ -57,6 +68,11 @@ type TuneVariant struct {
 	Seconds     float64     `json:"seconds"`
 	ScoreTPS    float64     `json:"scoreTps,omitempty"`
 	Error       string      `json:"error,omitempty"`
+	NoBudget    bool        `json:"noBudget,omitempty"`   // ran without the stored RAM budget
+	NoVision    bool        `json:"noVision,omitempty"`   // ran without pictures, for comparison only
+	FreeRAMGiB  float64     `json:"freeRamGib,omitempty"` // least free RAM while it ran
+	SSDGiB      float64     `json:"ssdGib,omitempty"`     // experts that did not fit in RAM
+	RAMTight    bool        `json:"ramTight,omitempty"`   // left too little RAM free to be used
 }
 
 // Measurement is the result of a test run, kept per model file.
@@ -73,6 +89,24 @@ type Measurement struct {
 	AdaptSwaps      int           `json:"adaptSwaps,omitempty"`
 	Points          []TunePoint   `json:"points"`
 	Variants        []TuneVariant `json:"variants"`
+	RAMShortGiB     float64       `json:"ramShortGib,omitempty"`      // RAM missing to hold every expert
+	WithVisionTPS   float64       `json:"withVisionTps,omitempty"`    // set with the next one when
+	NoVisionTPS     float64       `json:"withoutVisionTps,omitempty"` // turning pictures off is clearly faster
+}
+
+// tuneSetting is what one variant changes compared with the user's config.
+type tuneSetting struct {
+	ExpertCache int  // 0 = the engine decides
+	NoBudget    bool // without the stored resident-budget-gib
+	NoVision    bool
+}
+
+// tuneRun is what one variant's server showed.
+type tuneRun struct {
+	Points     []TunePoint
+	FreeRAMGiB float64
+	SSDGiB     float64
+	GuardMiB   int
 }
 
 // TuneProgress is sent to the interface while a test run is going on.
@@ -92,6 +126,8 @@ type TuneProgress struct {
 
 var (
 	reDoneLine     = regexp.MustCompile(`\bdone\s+pp=(\d+)/(\d+)c\s+\S+\s+([\d.]+)t/s\s+tg=(\d+)\s+([\d.]+)t/s`)
+	reSSDExperts   = regexp.MustCompile(`(?i)\b\d+ experts? on SSD \(([\d.]+) (MiB|GiB)\)`)
+	reCacheRefused = regexp.MustCompile(`(?i)--expert-cache \d+: only (\d+) per layer fit`)
 	reWeightsReady = regexp.MustCompile(`(?i)\bweights\s+loaded\b`)
 )
 
@@ -107,6 +143,65 @@ func parseDoneLine(line string) (TunePoint, bool) {
 	return TunePoint{PromptTokens: tokens, ReadTPS: read, WriteTPS: write}, read > 0 && write > 0
 }
 
+// parseSSDExperts reads how many GiB of experts did not fit in RAM.
+func parseSSDExperts(line string) (float64, bool) {
+	m := reSSDExperts.FindStringSubmatch(line)
+	if m == nil {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(m[1], 64)
+	if strings.EqualFold(m[2], "MiB") {
+		v /= 1024
+	}
+	return v, err == nil
+}
+
+// refusedCacheLimit reads from a refused start how many experts per layer fit on
+// the card. The memory plan can name more, because it leaves out prompt buffers.
+func refusedCacheLimit(msg string) (int, bool) {
+	m := reCacheRefused.FindStringSubmatch(msg)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.Atoi(m[1])
+	return n, err == nil && n > 0
+}
+
+// writeTPS is the writing speed over all measured requests with equal answers.
+func writeTPS(points []TunePoint) float64 {
+	s := 0.0
+	for _, p := range points {
+		if p.WriteTPS <= 0 {
+			return 0
+		}
+		s += 1 / p.WriteTPS
+	}
+	if s == 0 {
+		return 0
+	}
+	return math.Round(float64(len(points))/s*10) / 10
+}
+
+// ramTooTight says whether a setting left too little RAM free to be kept.
+// A stored RAM budget is there because the RAM guard stopped requests before, so
+// running without it needs real headroom. The other settings are only refused
+// when they take clearly more RAM than the current one.
+func ramTooTight(set tuneSetting, freeGiB, currentFreeGiB float64, guardMiB int) bool {
+	if freeGiB <= 0 { // not measured
+		return set.NoBudget
+	}
+	if freeGiB >= float64(guardMiB)/1024+tuneRAMMarginGiB {
+		return false
+	}
+	return set.NoBudget || (currentFreeGiB > 0 && freeGiB < currentFreeGiB-tuneRAMSlackGiB)
+}
+
+// worthWithoutVision says whether turning pictures off could bring every expert
+// into RAM: some are on the SSD, but no more than the picture encoder takes.
+func worthWithoutVision(ssdGiB float64) bool {
+	return ssdGiB > 0 && ssdGiB <= tuneVisionRAMGiB
+}
+
 // tuneSeconds is the time the measured requests would take with equal answers.
 func tuneSeconds(points []TunePoint) float64 {
 	s := 0.0
@@ -117,11 +212,12 @@ func tuneSeconds(points []TunePoint) float64 {
 }
 
 // pickVariant returns the index of the variant to keep: the current setting
-// (index 0) unless another one is clearly faster. -1 when none worked.
+// (index 0) unless another one is clearly faster. -1 when none worked. Variants
+// that leave too little RAM or run without pictures are never kept.
 func pickVariant(vs []TuneVariant) int {
 	best := -1
 	for i, v := range vs {
-		if v.Error != "" || len(v.Points) == 0 {
+		if v.Error != "" || len(v.Points) == 0 || v.NoVision || (i > 0 && v.RAMTight) {
 			continue
 		}
 		if best < 0 || (len(v.Points) >= len(vs[best].Points) && v.Seconds < vs[best].Seconds) {
@@ -833,8 +929,13 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 
 	a.mu.RLock()
 	learned, _ := learnedExpertCacheFor(a.state.FitOverrides, m.FileName)
+	_, hasBudget := learnedBudgetFor(a.state.FitOverrides, m.FileName)
 	hw, version := a.hwInfo, a.installedVersion
 	a.mu.RUnlock()
+	perStep := 1
+	if layout, ok := expertLayoutForModel(m); ok && layout.Layers > 0 {
+		perStep = layout.Layers
+	}
 	candidates := []int{0}
 	if strings.TrimSpace(form.ExpertCache) == "" { // the user fixed it: measure only
 		onCard, total := 0, 0
@@ -843,25 +944,31 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 				onCard, total = plan.VRAMExperts, plan.TotalExperts
 			}
 		}
-		perStep := 1
-		if layout, ok := expertLayoutForModel(m); ok && layout.Layers > 0 {
-			perStep = layout.Layers
-		}
 		candidates = tuneCandidates(learned, onCard, total, perStep)
 	}
-	prog.Variants = len(candidates)
-	a.emitLog(fmt.Sprintf(tr("[manager] Test run for %s: %d setting(s), context %d.", "[manager] Testlauf für %s: %d Einstellung(en), Kontext %d."), m.Alias, len(candidates), form.MaxContext), "accent")
+	var settings []tuneSetting
+	for _, ec := range candidates {
+		settings = append(settings, tuneSetting{ExpertCache: ec})
+	}
+	if hasBudget {
+		// The budget was lowered once when RAM ran out. A newer Basalt, more RAM or
+		// fewer programs may have made it unnecessary.
+		settings = append(settings, tuneSetting{NoBudget: true})
+	}
+	prog.Variants = len(settings)
+	a.emitLog(fmt.Sprintf(tr("[manager] Test run for %s: %d setting(s), context %d.", "[manager] Testlauf für %s: %d Einstellung(en), Kontext %d."), m.Alias, len(settings), form.MaxContext), "accent")
 
 	var variants []TuneVariant
 	depths := []int{4000, min(32000, form.MaxContext*8/10), form.MaxContext * 8 / 10}
 	var texts []string // the first variant writes them, the others read the same ones
 	// measure runs one setting; false means the user cancelled.
-	measure := func(ec int) (TuneVariant, bool) {
+	measure := func(set tuneSetting) (TuneVariant, bool) {
 		prog.Variant, prog.Phase = len(variants)+1, 0
-		prog.StepLabel = tuneLabel(ec)
+		label := tuneLabel(set)
+		prog.StepLabel = label
 		a.emitEvent("tune:progress", prog)
-		v := TuneVariant{ExpertCache: ec, Param: "expert-cache", Label: tuneLabel(ec)}
-		points, err := a.tuneVariant(ctx, exe, form, m, ec, len(variants) == 0, &depths, &texts, func(phase int) {
+		v := TuneVariant{ExpertCache: set.ExpertCache, NoBudget: set.NoBudget, NoVision: set.NoVision, Param: "expert-cache", Label: label}
+		run, err := a.tuneVariant(ctx, exe, form, m, set, len(texts) == 0, &depths, &texts, func(phase int) {
 			prog.Phase = phase
 			a.emitEvent("tune:progress", prog)
 		})
@@ -871,24 +978,45 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 			finish(prog)
 			return v, false
 		}
-		v.Points = points
+		v.Points, v.FreeRAMGiB, v.SSDGiB = run.Points, run.FreeRAMGiB, run.SSDGiB
 		if err != nil {
 			v.Error = err.Error()
-			a.emitLog(fmt.Sprintf(tr("[manager] Test run: %s did not work: %v", "[manager] Testlauf: %s hat nicht funktioniert: %v"), tuneLabel(ec), err), "warn")
+			a.emitLog(fmt.Sprintf(tr("[manager] Test run: %s did not work: %v", "[manager] Testlauf: %s hat nicht funktioniert: %v"), label, err), "warn")
 		} else {
-			v.Seconds = math.Round(tuneSeconds(points)*10) / 10
-			for _, p := range points {
-				a.emitLog(fmt.Sprintf(tr("[manager] Test run: %s, %d tokens: reads %.0f t/s, writes %.0f t/s.", "[manager] Testlauf: %s, %d Tokens: liest %.0f t/s, schreibt %.0f t/s."), tuneLabel(ec), p.PromptTokens, p.ReadTPS, p.WriteTPS), "info")
+			v.Seconds = math.Round(tuneSeconds(run.Points)*10) / 10
+			for _, p := range run.Points {
+				a.emitLog(fmt.Sprintf(tr("[manager] Test run: %s, %d tokens: reads %.0f t/s, writes %.0f t/s.", "[manager] Testlauf: %s, %d Tokens: liest %.0f t/s, schreibt %.0f t/s."), label, p.PromptTokens, p.ReadTPS, p.WriteTPS), "info")
+			}
+			current := 0.0
+			if len(variants) > 0 {
+				current = variants[0].FreeRAMGiB
+			}
+			v.RAMTight = ramTooTight(set, run.FreeRAMGiB, current, run.GuardMiB)
+			a.emitLog(fmt.Sprintf(tr("[manager] Test run: %s, least free RAM %.1f GiB, experts on the SSD %.1f GiB.", "[manager] Testlauf: %s, kleinster freier RAM %.1f GiB, Experten auf der SSD %.1f GiB."), label, run.FreeRAMGiB, run.SSDGiB), "info")
+			if v.RAMTight && len(variants) > 0 && !set.NoVision {
+				a.emitLog(fmt.Sprintf(tr("[manager] Test run: %s leaves too little RAM free and is not used.", "[manager] Testlauf: %s lässt zu wenig RAM frei und wird nicht übernommen."), label), "warn")
 			}
 		}
 		variants = append(variants, v)
 		return v, true
 	}
-	for _, ec := range candidates {
-		if _, ok := measure(ec); !ok {
+	cacheLimit := 0 // expert-cache values above it do not fit on the card
+	kept := settings[:0:0]
+	for i, set := range settings {
+		if cacheLimit > 0 && set.ExpertCache > cacheLimit {
+			prog.Variants = len(settings) - (i + 1 - len(kept))
+			continue
+		}
+		v, ok := measure(set)
+		if !ok {
 			return
 		}
+		kept = append(kept, set)
+		if perLayer, ok := refusedCacheLimit(v.Error); ok {
+			cacheLimit = perLayer * perStep
+		}
 	}
+	settings = kept // one entry per variant again
 
 	best := pickVariant(variants)
 	if best < 0 {
@@ -902,12 +1030,12 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 	// running before the current setting, so a machine that warms up cannot help it.
 	if best > 0 && variants[0].Error == "" {
 		prog.Variants = len(variants) + 2
-		a.emitLog(fmt.Sprintf(tr("[manager] Test run: %s was faster, checking it again.", "[manager] Testlauf: %s war schneller, Gegenprobe läuft."), tuneLabel(variants[best].ExpertCache)), "info")
-		again, ok := measure(variants[best].ExpertCache)
+		a.emitLog(fmt.Sprintf(tr("[manager] Test run: %s was faster, checking it again.", "[manager] Testlauf: %s war schneller, Gegenprobe läuft."), variants[best].Label), "info")
+		again, ok := measure(settings[best])
 		if !ok {
 			return
 		}
-		current, ok := measure(variants[0].ExpertCache)
+		current, ok := measure(settings[0])
 		if !ok {
 			return
 		}
@@ -917,10 +1045,35 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 		}
 	}
 	chosen := variants[best]
+
+	// How much RAM is missing without the budget, and would it be enough without
+	// pictures? That is only shown: turning pictures off is the user's choice.
+	auto, autoFixed := chosen, strings.TrimSpace(form.ResidentBudgetGiB) != ""
+	if hasBudget {
+		auto = variants[len(settings)-1]
+	}
+	ramShort, withVision, withoutVision := 0.0, 0.0, 0.0
+	if auto.Error == "" && !autoFixed {
+		ramShort = auto.SSDGiB
+	}
+	vision := !strings.EqualFold(form.Vision, "off")
+	if vision && m.SupportsVision && worthWithoutVision(ramShort) {
+		prog.Variants = len(variants) + 1
+		v, ok := measure(tuneSetting{NoBudget: hasBudget, NoVision: true})
+		if !ok {
+			return
+		}
+		with, without := writeTPS(chosen.Points), writeTPS(v.Points)
+		if v.Error == "" && !v.RAMTight && with > 0 && without >= with*(1+tuneVisionGain) {
+			withVision, withoutVision = with, without
+			a.emitLog(fmt.Sprintf(tr("[manager] Test run: without pictures the model writes %.0f instead of %.0f t/s. Pictures stay on; you can turn them off for this model.", "[manager] Testlauf: Ohne Bilder schreibt das Modell %.0f statt %.0f t/s. Bilder bleiben an, du kannst sie für dieses Modell ausschalten."), without, with), "info")
+		}
+	}
 	ms := Measurement{
 		At: time.Now().Format(time.RFC3339), Version: version, Mode: "full",
-		MaxContext: form.MaxContext, Slots: form.Slots, Vision: !strings.EqualFold(form.Vision, "off"),
+		MaxContext: form.MaxContext, Slots: form.Slots, Vision: vision,
 		ExpertCache: chosen.ExpertCache, Points: chosen.Points, Variants: variants,
+		RAMShortGiB: ramShort, WithVisionTPS: withVision, NoVisionTPS: withoutVision,
 	}
 	a.mu.Lock()
 	if a.state.Measurements == nil {
@@ -934,40 +1087,75 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 		} else {
 			a.forgetLearnedExpertCache(m.FileName)
 		}
+		if chosen.NoBudget {
+			a.forgetLearnedKey(m.FileName, "resident-budget-gib")
+		}
 		prog.Changed = true
 	} else {
 		a.saveState()
 	}
-	a.emitLog(fmt.Sprintf(tr("[manager] Test run finished: %s uses %s.", "[manager] Testlauf fertig: für %s gilt %s."), m.Alias, tuneLabel(chosen.ExpertCache)), "ok")
+	a.emitLog(fmt.Sprintf(tr("[manager] Test run finished: %s uses %s.", "[manager] Testlauf fertig: für %s gilt %s."), m.Alias, chosen.Label), "ok")
 	prog.Done = true
 	finish(prog)
 }
 
-func tuneLabel(expertCache int) string {
-	if expertCache == 0 {
+func tuneLabel(set tuneSetting) string {
+	switch {
+	case set.NoVision:
+		return tr("without pictures", "ohne Bilder")
+	case set.NoBudget:
+		return tr("without the RAM budget", "ohne RAM-Budget")
+	case set.ExpertCache == 0:
 		return tr("the default split", "Standard-Aufteilung")
 	}
-	return fmt.Sprintf("expert-cache %d", expertCache)
+	return fmt.Sprintf("expert-cache %d", set.ExpertCache)
 }
 
-// tuneVariant runs one server with the given expert-cache and measures it. The
+// formWithoutVision returns a copy of the form with pictures off for one model.
+func formWithoutVision(form ServerConfigForm, m LocalModel) ServerConfigForm {
+	overrides := make(map[string]ModelOverride, len(form.ModelOverrides)+1)
+	for k, v := range form.ModelOverrides {
+		overrides[k] = v
+	}
+	ov, _ := lookupOverride(form, m)
+	ov.Vision = "off"
+	overrides[m.FileName] = ov
+	form.ModelOverrides = overrides
+	form.Vision, form.MediaCache = "off", false
+	return form
+}
+
+// tuneVariant runs one server with the given setting and measures it. The
 // first variant settles the prompt sizes; the others read the same ones.
-func (a *App) tuneVariant(ctx context.Context, exe string, form ServerConfigForm, m LocalModel, expertCache int, first bool, depths *[]int, texts *[]string, phase func(int)) ([]TunePoint, error) {
+func (a *App) tuneVariant(ctx context.Context, exe string, form ServerConfigForm, m LocalModel, set tuneSetting, first bool, depths *[]int, texts *[]string, phase func(int)) (run tuneRun, err error) {
+	if set.NoVision {
+		form = formWithoutVision(form, m)
+	}
 	dir, err := os.MkdirTemp("", "basalt-testlauf-")
 	if err != nil {
-		return nil, err
+		return run, err
 	}
 	defer os.RemoveAll(dir)
 	cfgPath := filepath.Join(dir, "test.json")
 	cfg, err := a.buildConfigMap(form, cfgPath)
 	if err != nil {
-		return nil, err
+		return run, err
 	}
 	entry := cfg["models"].([]map[string]interface{})[0]
-	if expertCache > 0 {
-		entry["expert-cache"] = expertCache
+	if set.ExpertCache > 0 {
+		entry["expert-cache"] = set.ExpertCache
 	} else if strings.TrimSpace(form.ExpertCache) == "" {
 		delete(entry, "expert-cache") // the stored limit: this variant runs without it
+	}
+	if set.NoBudget {
+		delete(entry, "resident-budget-gib") // stored for the model; one set in the form stays
+	}
+	run.GuardMiB = tuneDefaultRAMGuard
+	engineCfg, _ := cfg["engine"].(map[string]interface{})
+	for _, block := range []map[string]interface{}{engineCfg, entry} { // the model's own value wins
+		if v, ok := toInt(block["ram-reserve-mib"]); ok && v > 0 {
+			run.GuardMiB = v
+		}
 	}
 	delete(entry, "idle-unload")
 	delete(entry, "expert-profile-save")
@@ -979,10 +1167,10 @@ func (a *App) tuneVariant(ctx context.Context, exe string, form ServerConfigForm
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
-		return nil, err
+		return run, err
 	}
 	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
-		return nil, err
+		return run, err
 	}
 
 	args := append([]string{"serve", "--config", cfgPath}, splitCLIArgs(strings.TrimSpace(form.ExtraFlags))...)
@@ -991,21 +1179,28 @@ func (a *App) tuneVariant(ctx context.Context, exe string, form ServerConfigForm
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow | createNewProcessGroup}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return run, err
 	}
 	cmd.Stderr = cmd.Stdout
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return run, err
 	}
 
 	lines := make(chan string, 4096)
 	exited := make(chan struct{})
+	var ssdMu sync.Mutex
+	ssdGiB := 0.0
 	go func() {
 		defer close(exited)
 		sc := bufio.NewScanner(out)
 		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 		for sc.Scan() {
 			a.emitLog(sc.Text(), "info")
+			if v, ok := parseSSDExperts(sc.Text()); ok {
+				ssdMu.Lock()
+				ssdGiB = v
+				ssdMu.Unlock()
+			}
 			select {
 			case lines <- sc.Text():
 			default:
@@ -1053,8 +1248,19 @@ func (a *App) tuneVariant(ctx context.Context, exe string, form ServerConfigForm
 		}
 	}
 	if err := waitFor(reWeightsReady.MatchString, tuneStartTimeout); err != nil {
-		return nil, err
+		return run, err
 	}
+
+	// Free RAM from here on: what the setting leaves while the model works.
+	stopRAM, ramDone := make(chan struct{}), make(chan float64, 1)
+	go func() { ramDone <- leastFreeRAM(stopRAM) }()
+	defer func() {
+		close(stopRAM)
+		run.FreeRAMGiB = <-ramDone
+		ssdMu.Lock()
+		run.SSDGiB = ssdGiB
+		ssdMu.Unlock()
+	}()
 
 	alias, _ := entry["alias"].(string)
 	url := fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", form.Port)
@@ -1067,18 +1273,17 @@ func (a *App) tuneVariant(ctx context.Context, exe string, form ServerConfigForm
 		return ok
 	}
 	if err := tuneAsk(ctx, url, alias, tunePrompt(999, min(tuneWarmupTokens, form.MaxContext/2), 4.5)); err != nil {
-		return nil, err
+		return run, err
 	}
 	if err := waitFor(isDone, 30*time.Second); err != nil {
-		return nil, err
+		return run, err
 	}
 
-	var points []TunePoint
 	charsPerToken := 4.5
 	for i := 0; i < len(*depths); i++ {
 		want := (*depths)[i]
-		if first && len(points) > 0 {
-			prev := points[len(points)-1]
+		if first && len(run.Points) > 0 {
+			prev := run.Points[len(run.Points)-1]
 			if limit := int(prev.ReadTPS * tuneReadBudget); want > limit {
 				want = limit
 			}
@@ -1097,17 +1302,34 @@ func (a *App) tuneVariant(ctx context.Context, exe string, form ServerConfigForm
 		}
 		text := (*texts)[i]
 		if err := tuneAsk(ctx, url, alias, text); err != nil {
-			return points, err
+			return run, err
 		}
 		if err := waitFor(isDone, 30*time.Second); err != nil {
-			return points, err
+			return run, err
 		}
 		if first && i == 0 && pt.PromptTokens > 0 {
 			charsPerToken = float64(len(text)) / float64(pt.PromptTokens)
 		}
-		points = append(points, pt)
+		run.Points = append(run.Points, pt)
 	}
-	return points, nil
+	return run, nil
+}
+
+// leastFreeRAM samples free RAM until stop closes and returns the lowest value.
+func leastFreeRAM(stop <-chan struct{}) float64 {
+	tick := time.NewTicker(300 * time.Millisecond)
+	defer tick.Stop()
+	least, _ := getSystemRAMGB()
+	for {
+		select {
+		case <-stop:
+			return least
+		case <-tick.C:
+			if free, _ := getSystemRAMGB(); free > 0 && (least <= 0 || free < least) {
+				least = free
+			}
+		}
+	}
 }
 
 func tuneAsk(ctx context.Context, url, alias, text string) error {

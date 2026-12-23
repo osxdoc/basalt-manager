@@ -9,6 +9,11 @@ export namespace main {
 	    seconds: number;
 	    scoreTps?: number;
 	    error?: string;
+	    noBudget?: boolean;
+	    noVision?: boolean;
+	    freeRamGib?: number;
+	    ssdGib?: number;
+	    ramTight?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new TuneVariant(source);
@@ -24,6 +29,11 @@ export namespace main {
 	        this.seconds = source["seconds"];
 	        this.scoreTps = source["scoreTps"];
 	        this.error = source["error"];
+	        this.noBudget = source["noBudget"];
+	        this.noVision = source["noVision"];
+	        this.freeRamGib = source["freeRamGib"];
+	        this.ssdGib = source["ssdGib"];
+	        this.ramTight = source["ramTight"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -73,6 +83,9 @@ export namespace main {
 	    adaptSwaps?: number;
 	    points: TunePoint[];
 	    variants: TuneVariant[];
+	    ramShortGib?: number;
+	    withVisionTps?: number;
+	    withoutVisionTps?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new Measurement(source);
@@ -92,6 +105,9 @@ export namespace main {
 	        this.adaptSwaps = source["adaptSwaps"];
 	        this.points = this.convertValues(source["points"], TunePoint);
 	        this.variants = this.convertValues(source["variants"], TuneVariant);
+	        this.ramShortGib = source["ramShortGib"];
+	        this.withVisionTps = source["withVisionTps"];
+	        this.withoutVisionTps = source["withoutVisionTps"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

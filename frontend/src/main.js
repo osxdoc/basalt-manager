@@ -456,18 +456,32 @@ function autoPanelHTML(m, phase, info) {
   const warnHTML = !testing && info.warnings?.length
     ? `<p class="warn-note">${esc(info.warnings[0])}${info.warnings.length > 1 ? ` (+${info.warnings.length - 1})` : ""}</p>`
     : "";
+  const hint = !testing && !info.stale ? ramHint(ms) : "";
+  const hintHTML = hint ? `<p>${esc(hint)}</p>` : "";
   const busy = phase === "loading" || phase === "stopping" || (state.tune?.active && !testing);
   const tuneTip = testing
     ? tr("Stops the running benchmark and restores normal operation.", "Bricht den laufenden Benchmark ab und kehrt zum Normalbetrieb zurück.")
-    : tr("Benchmarks settings on this PC (quick: threads, CPU share & swaps; full: expert-cache). Only replaces a setting if it is at least 5% faster and wins a confirmation round.", "Misst Einstellungen auf diesem PC (schnell: Threads, CPU-Anteil & Swaps; voll: expert-cache). Ersetzt einen Wert nur bei mind. 5 % Gewinn und bestätigter Rückrunde.");
+    : tr("Benchmarks settings on this PC (quick: threads, CPU share & swaps; full: expert-cache, stored RAM budget, pictures on or off). Only replaces a setting if it is at least 5% faster and wins a confirmation round.", "Misst Einstellungen auf diesem PC (schnell: Threads, CPU-Anteil & Swaps; voll: expert-cache, gespeichertes RAM-Budget, mit und ohne Bilder). Ersetzt einen Wert nur bei mind. 5 % Gewinn und bestätigter Rückrunde.");
   const detailsTip = tr("Shows the exact active engine settings, memory rules, and measured speeds for this model.", "Zeigt die aktuell aktiven Engine-Einstellungen, Speicherregeln und Messwerte für dieses Modell.");
   const profileTip = info.learnProfile
     ? tr("On: saves which experts stayed in VRAM (data/profiles/learned-*.prof) every 10 min and on exit, then starts with them next time. Great for similar recurring tasks; turn off if your topics change constantly.", "An: speichert alle 10 Min. und beim Beenden, welche Experten im VRAM lagen (data/profiles/learned-*.prof), und lädt sie beim nächsten Start. Ideal für ähnliche Themen; ausschalten bei stark wechselnden Aufgaben.")
     : tr("Off: each restart begins with Basalt's default expert profile and adapts live during your session. Turn on if you mostly work on similar topics so restarts start faster.", "Aus: Jeder Neustart beginnt mit dem Standard-Expertenprofil und passt sich live während der Sitzung an. Einschalten bei wiederkehrenden ähnlichen Themen für schnelleren Start.");
   const fixTip = tr("Removes old manual or legacy probe overrides that are throttling this model.", "Entfernt alte manuelle oder Probe-Einstellungen, die dieses Modell ausbremsen.");
-  return `<section class="panel"><h2>${esc(title)}</h2><p aria-live="polite">${esc(text)}</p>${warnHTML}
+  return `<section class="panel"><h2>${esc(title)}</h2><p aria-live="polite">${esc(text)}</p>${hintHTML}${warnHTML}
     <div class="actions"><button class="link strong" data-act="tune" ${busy ? "disabled" : ""}${tipAttr(tuneTip)}>${testing ? tr("Cancel test run", "Testlauf abbrechen") : ms ? tr("Test again", "Neu testen") : tr("Start test run", "Testlauf starten")}</button>
     <button class="link" data-act="details"${tipAttr(detailsTip)}>Details</button>${info.canLearnProfile ? `<button class="link" data-act="toggleLearnProfile" ${busy ? "disabled" : ""}${tipAttr(profileTip)}>${info.learnProfile ? tr("Expert profile: on", "Experten-Profil: an") : tr("Expert profile: off", "Experten-Profil: aus")}</button>` : ""}${!testing && info.warnings?.length ? `<button class="link strong" data-act="fixWarnings" ${busy ? "disabled" : ""}${tipAttr(fixTip)}>${tr("Clear bottlenecks", "Bremsen entfernen")}</button>` : ""}</div></section>`;
+}
+
+const gb1 = (n) => `${n.toLocaleString(tr("en-US", "de-DE"), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} GB`;
+
+// What the last long-text test found out about RAM. The manager never turns
+// pictures off by itself, it only shows the difference.
+function ramHint(ms) {
+  const short = ms?.ramShortGib || 0;
+  if (short <= 0) return "";
+  const text = tr(`About ${gb1(short)} of RAM are missing to hold the whole model in memory.`, `Es fehlen etwa ${gb1(short)} RAM, damit das ganze Modell in den Arbeitsspeicher passt.`);
+  if (!ms.withoutVisionTps) return text;
+  return `${text} ${tr(`Without pictures it wrote ${num(ms.withoutVisionTps)} instead of ${num(ms.withVisionTps)} tokens per second. If you turn them off, run the long-text test again.`, `Ohne Bilder schrieb es ${num(ms.withoutVisionTps)} statt ${num(ms.withVisionTps)} Token pro Sekunde. Wenn du sie ausschaltest, starte den Langtext-Test noch einmal.`)}`;
 }
 
 function variantText(v) {
@@ -477,11 +491,15 @@ function variantText(v) {
     const unit = v.param === "prefill-cpu-share" ? tr("reads", "liest") : tr("writes", "schreibt");
     return `${name}: ${unit} ${num(v.scoreTps || 0)} ${tr("tokens/s", "Token/s")}`;
   }
-  const name = v.expertCache ? tr(`Test run with at most ${num(v.expertCache)} experts on the card`, `Testlauf mit höchstens ${num(v.expertCache)} Experten auf der Karte`) : tr("Test run with the default split", "Testlauf mit Standard-Aufteilung");
+  const name = v.noVision ? tr("Test run without pictures (comparison only)", "Testlauf ohne Bilder (nur zum Vergleich)")
+    : v.noBudget ? tr("Test run without the stored RAM budget", "Testlauf ohne das gespeicherte RAM-Budget")
+    : v.expertCache ? tr(`Test run with at most ${num(v.expertCache)} experts on the card`, `Testlauf mit höchstens ${num(v.expertCache)} Experten auf der Karte`) : tr("Test run with the default split", "Testlauf mit Standard-Aufteilung");
   if (v.error) return tr(`${name}: did not run`, `${name}: lief nicht`);
   const last = v.points?.[v.points.length - 1];
   if (!last) return name;
-  return tr(`${name}: reads ${num(last.readTps)} and writes ${num(last.writeTps)} tokens per second with a text of ${num(last.promptTokens)} tokens`, `${name}: liest ${num(last.readTps)} und schreibt ${num(last.writeTps)} Token pro Sekunde bei ${num(last.promptTokens)} Token Text`);
+  const ram = v.freeRamGib ? tr(`, at least ${gb1(v.freeRamGib)} of RAM stayed free`, `, mindestens ${gb1(v.freeRamGib)} RAM blieben frei`) : "";
+  const tight = v.ramTight && !v.noVision ? tr(" (too little, not used)", " (zu wenig, nicht übernommen)") : "";
+  return tr(`${name}: reads ${num(last.readTps)} and writes ${num(last.writeTps)} tokens per second with a text of ${num(last.promptTokens)} tokens${ram}${tight}`, `${name}: liest ${num(last.readTps)} und schreibt ${num(last.writeTps)} Token pro Sekunde bei ${num(last.promptTokens)} Token Text${ram}${tight}`);
 }
 
 // Shown instead of an empty page when the exe does not sit in a Basalt folder.
@@ -949,7 +967,7 @@ const actions = {
     const other = state.server.running;
     const choice = await ask({
       title: tr("Start a test run?", "Testlauf starten?"),
-      text: tr(`Quick tuning (~2–4 min) benchmarks CPU threads, prompt CPU share and adaptive swaps on real fixtures.\n\nLong-text test checks very long prompts and VRAM expert split (takes longer).${other ? "\n\nThe running model is stopped for this." : ""}`, `Schnell-Optimierung (~2–4 Min.) misst CPU-Threads, Prefill-Anteil und Adaptive Swaps auf echten Benchmarks.\n\nLangtext-Test prüft sehr lange Texte und die VRAM-Experten-Aufteilung (dauert länger).${other ? "\n\nDas laufende Modell wird dafür beendet." : ""}`),
+      text: tr(`Quick tuning (~2–4 min) benchmarks CPU threads, prompt CPU share and adaptive swaps on real fixtures.\n\nLong-text test checks very long prompts, the VRAM expert split and the RAM: whether a stored RAM budget is still needed and what turning pictures off would bring (takes longer).${other ? "\n\nThe running model is stopped for this." : ""}`, `Schnell-Optimierung (~2–4 Min.) misst CPU-Threads, Prefill-Anteil und Adaptive Swaps auf echten Benchmarks.\n\nLangtext-Test prüft sehr lange Texte, die VRAM-Experten-Aufteilung und den RAM: ob ein gespeichertes RAM-Budget noch nötig ist und was es ohne Bilder brächte (dauert länger).${other ? "\n\nDas laufende Modell wird dafür beendet." : ""}`),
       ok: tr("Quick tuning", "Schnell-Optimierung"),
       alt: tr("Long-text test", "Langtext-Test"),
     });
