@@ -349,6 +349,7 @@ export namespace main {
 	    arch: string;
 	    modelName: string;
 	    specDefault: number;
+	    dense?: boolean;
 	    drafterTooBig?: boolean;
 	    supportedKv?: string[];
 	    defaultKv?: string;
@@ -378,6 +379,7 @@ export namespace main {
 	        this.arch = source["arch"];
 	        this.modelName = source["modelName"];
 	        this.specDefault = source["specDefault"];
+	        this.dense = source["dense"];
 	        this.drafterTooBig = source["drafterTooBig"];
 	        this.supportedKv = source["supportedKv"];
 	        this.defaultKv = source["defaultKv"];

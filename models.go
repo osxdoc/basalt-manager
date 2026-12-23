@@ -9,7 +9,7 @@ import (
 
 const (
 	AppTitle               = "Basalt Manager"
-	AppVersion             = "2.13.0"
+	AppVersion             = "2.13.1"
 	GitHubRepo             = "jesdga95/basalt"
 	GitHubLatestAPI        = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
 	GitHubReleasesAPI      = "https://api.github.com/repos/" + GitHubRepo + "/releases?per_page=6"
@@ -296,6 +296,7 @@ type LocalModel struct {
 	Arch                  string                 `json:"arch"`
 	ModelName             string                 `json:"modelName"`
 	SpecDefault           int                    `json:"specDefault"`
+	Dense                 bool                   `json:"dense,omitempty"` // no routed experts: the whole model is on the card
 	DrafterTooBig         bool                   `json:"drafterTooBig,omitempty"` // the card holds a useful context only without the drafter
 	SupportedKV           []string               `json:"supportedKv,omitempty"`
 	DefaultKV             string                 `json:"defaultKv,omitempty"`
@@ -365,6 +366,7 @@ func (m *LocalModel) ComputeCapabilities() {
 
 	m.SupportsMultiSlot = m.Arch != "ernie55" && m.Arch != "glm5next"
 	m.SupportsAdaptive = m.Arch == "qwen4exp"
+	m.Dense = m.PlanSummary != nil && m.PlanSummary.TotalExperts == 0
 	m.SupportsRelaxedDraft = m.Arch == "qwen4exp"
 	m.SupportsLossyRouting = m.Arch == "qwen4exp" || m.Arch == "deepseek41" || m.Arch == "hy4flash" || m.Arch == "ernie55"
 

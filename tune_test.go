@@ -224,3 +224,24 @@ func TestRefusedCacheLimit(t *testing.T) {
 		t.Error("another failure is not a limit")
 	}
 }
+
+func TestDenseModelHasNoExpertTests(t *testing.T) {
+	dense := LocalModel{FileName: "d.basalt", Arch: "museglimmer", PlanSummary: &ModelPlanSummary{Verdict: "fits"}}
+	dense.ComputeCapabilities()
+	if !dense.Dense || mayHaveRAMExperts(dense, dense.PlanSummary) || mayHaveRAMExperts(dense, nil) {
+		t.Error("a dense model has no experts to tune")
+	}
+	moe := LocalModel{FileName: "m.basalt", Arch: "mistral5", PlanSummary: &ModelPlanSummary{TotalExperts: 14848, VRAMShare: 0.2}}
+	moe.ComputeCapabilities()
+	if moe.Dense || !mayHaveRAMExperts(moe, moe.PlanSummary) {
+		t.Error("experts in RAM: CPU threads matter")
+	}
+	unknown := LocalModel{FileName: "u.basalt", Arch: "mistral5"}
+	unknown.ComputeCapabilities()
+	if unknown.Dense || !mayHaveRAMExperts(unknown, nil) {
+		t.Error("without a plan nothing is known to be dense")
+	}
+	if tuneLabel(tuneSetting{Dense: true}) == tuneLabel(tuneSetting{}) {
+		t.Error("a dense model has no default split")
+	}
+}

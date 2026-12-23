@@ -99,6 +99,7 @@ type tuneSetting struct {
 	ExpertCache int  // 0 = the engine decides
 	NoBudget    bool // without the stored resident-budget-gib
 	NoVision    bool
+	Dense       bool // the model has no experts to divide
 }
 
 // tuneRun is what one variant's server showed.
@@ -516,6 +517,12 @@ func (a *App) tuning() bool {
 	return a.tuneCancel != nil
 }
 
+// mayHaveRAMExperts says whether CPU threads and the like can matter: a dense
+// model has no experts, and with every expert on the card the CPU has no part.
+func mayHaveRAMExperts(m LocalModel, plan *ModelPlanSummary) bool {
+	return !m.Dense && (plan == nil || plan.TotalExperts == 0 || plan.VRAMShare < 0.99)
+}
+
 // runQuickTune uses bin/basalt-bench.exe on real fixtures to optimize pool-workers,
 // prefill-cpu-share and adapt-swaps per model with AB/BA confirmation.
 func (a *App) runQuickTune(ctx context.Context, m LocalModel, form ServerConfigForm) {
@@ -541,7 +548,7 @@ func (a *App) runQuickTune(ctx context.Context, m LocalModel, form ServerConfigF
 	a.mu.RUnlock()
 
 	plan, _ := a.runModelMemoryDryRun(exe, m, form, hw, queryBasaltReclaimMiB())
-	hasRAMExperts := plan == nil || plan.TotalExperts == 0 || plan.VRAMShare < 0.99
+	hasRAMExperts := mayHaveRAMExperts(m, plan)
 
 	// Build base basalt-bench CLI args (only flags guaranteed accepted by every model)
 	ov, _ := lookupOverride(form, m)
@@ -579,6 +586,9 @@ func (a *App) runQuickTune(ctx context.Context, m LocalModel, form ServerConfigF
 	baseEngArgs := []string{"--kv", kvVal, "--max-context", strconv.Itoa(benchCtx)}
 	if m.SupportsPLE {
 		baseEngArgs = append(baseEngArgs, "--ple-io", resolvePLEMode(m, form.PLE, hw))
+	}
+	if form.Drafter == "off" {
+		baseEngArgs = append(baseEngArgs, "--spec", "0")
 	}
 	if form.VRAMReserveMiB > 0 {
 		baseEngArgs = append(baseEngArgs, "--vram-reserve-mib", strconv.Itoa(form.VRAMReserveMiB))
@@ -948,7 +958,7 @@ func (a *App) runTune(ctx context.Context, m LocalModel, form ServerConfigForm) 
 	}
 	var settings []tuneSetting
 	for _, ec := range candidates {
-		settings = append(settings, tuneSetting{ExpertCache: ec})
+		settings = append(settings, tuneSetting{ExpertCache: ec, Dense: m.Dense})
 	}
 	if hasBudget {
 		// The budget was lowered once when RAM ran out. A newer Basalt, more RAM or
@@ -1105,6 +1115,8 @@ func tuneLabel(set tuneSetting) string {
 		return tr("without pictures", "ohne Bilder")
 	case set.NoBudget:
 		return tr("without the RAM budget", "ohne RAM-Budget")
+	case set.Dense:
+		return tr("the current settings", "die aktuellen Einstellungen")
 	case set.ExpertCache == 0:
 		return tr("the default split", "Standard-Aufteilung")
 	}

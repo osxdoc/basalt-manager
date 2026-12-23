@@ -4,6 +4,10 @@ All notable changes to Basalt Manager are documented in this file.
 
 ## [Unreleased]
 
+## [2.13.1] - 2026-12-23
+
+- **Dense models:** For models without experts, such as Muse Glimmer 1.5, the test run only measures the speed. It no longer tries CPU threads there, and the texts no longer mention an expert split.
+
 ## [2.13.0] - 2026-12-23
 
 - **Muse Glimmer 1.5 STQ in the recommendations:** Smaller packs that fit on one 12, 16 or 24 GB card. The manager picks the pack for your card.

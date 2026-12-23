@@ -440,6 +440,7 @@ function autoPanelHTML(m, phase, info) {
   const ms = info.measurement;
   let title = tr("Set up automatically", "Automatisch eingestellt");
   let text = tr("Worked out for your hardware. A test run finds out whether it can go faster.", "Für deine Hardware berechnet. Ein Testlauf findet heraus, ob es noch schneller geht.");
+  if (m.dense) text = tr("Worked out for your hardware. The whole model is always on the card, so a test run only measures its speed.", "Für deine Hardware berechnet. Das ganze Modell liegt immer auf der Karte, ein Testlauf misst deshalb nur das Tempo.");
   if (testing) {
     title = t.variants > 1 ? tr(`Test run, step ${t.variant} of ${t.variants}`, `Testlauf, Schritt ${t.variant} von ${t.variants}`) : tr("Test run", "Testlauf");
     text = t.variants > 1 ? tr("The manager tries several settings and keeps the fastest.", "Der Manager probiert mehrere Einstellungen aus und behält die schnellste.") : tr("The manager measures how fast the model reads and writes.", "Der Manager misst, wie schnell das Modell liest und schreibt.");
@@ -462,6 +463,7 @@ function autoPanelHTML(m, phase, info) {
   const busy = phase === "loading" || phase === "stopping" || (state.tune?.active && !testing);
   const tuneTip = testing
     ? tr("Stops the running benchmark and restores normal operation.", "Bricht den laufenden Benchmark ab und kehrt zum Normalbetrieb zurück.")
+    : m.dense ? tr("Measures how fast the model reads and writes on this PC.", "Misst, wie schnell das Modell auf diesem PC liest und schreibt.")
     : tr("Benchmarks settings on this PC (quick: threads, CPU share & swaps; full: expert-cache, stored RAM budget, pictures on or off). Only replaces a setting if it is at least 5% faster and wins a confirmation round.", "Misst Einstellungen auf diesem PC (schnell: Threads, CPU-Anteil & Swaps; voll: expert-cache, gespeichertes RAM-Budget, mit und ohne Bilder). Ersetzt einen Wert nur bei mind. 5 % Gewinn und bestätigter Rückrunde.");
   const detailsTip = tr("Shows the exact active engine settings, memory rules, and measured speeds for this model.", "Zeigt die aktuell aktiven Engine-Einstellungen, Speicherregeln und Messwerte für dieses Modell.");
   const profileTip = info.learnProfile
@@ -485,7 +487,7 @@ function ramHint(ms) {
   return `${text} ${tr(`Without pictures it wrote ${num(ms.withoutVisionTps)} instead of ${num(ms.withVisionTps)} tokens per second. If you turn them off, run the long-text test again.`, `Ohne Bilder schrieb es ${num(ms.withoutVisionTps)} statt ${num(ms.withVisionTps)} Token pro Sekunde. Wenn du sie ausschaltest, starte den Langtext-Test noch einmal.`)}`;
 }
 
-function variantText(v) {
+function variantText(v, dense) {
   if (v.param && v.param !== "expert-cache") {
     const name = v.label || `${v.param} ${v.value || ""}`.trim();
     if (v.error) return tr(`${name}: did not run`, `${name}: lief nicht`);
@@ -494,7 +496,8 @@ function variantText(v) {
   }
   const name = v.noVision ? tr("Test run without pictures (comparison only)", "Testlauf ohne Bilder (nur zum Vergleich)")
     : v.noBudget ? tr("Test run without the stored RAM budget", "Testlauf ohne das gespeicherte RAM-Budget")
-    : v.expertCache ? tr(`Test run with at most ${num(v.expertCache)} experts on the card`, `Testlauf mit höchstens ${num(v.expertCache)} Experten auf der Karte`) : tr("Test run with the default split", "Testlauf mit Standard-Aufteilung");
+    : v.expertCache ? tr(`Test run with at most ${num(v.expertCache)} experts on the card`, `Testlauf mit höchstens ${num(v.expertCache)} Experten auf der Karte`) : dense ? tr("Test run with the current settings", "Testlauf mit den aktuellen Einstellungen")
+    : tr("Test run with the default split", "Testlauf mit Standard-Aufteilung");
   if (v.error) return tr(`${name}: did not run`, `${name}: lief nicht`);
   const last = v.points?.[v.points.length - 1];
   if (!last) return name;
@@ -559,7 +562,7 @@ function modelHTML() {
       ${state.lanAddress ? `<div class="row"><span>${tr("Home network", "Im Heimnetz")}</span><span class="mono">${esc(state.lanAddress)}</span><button class="btn" data-act="copyLan">${state.copied === "lan" ? tr("Copied", "Kopiert") : tr("Copy", "Kopieren")}</button></div>` : ""}</section>` : ""}
     <section class="choices" aria-label="${tr("Access", "Zugriff")}">${accessHTML(busy || phase === "stopping")}</section>
     ${info && !info.maxContext ? `<p class="lede">${esc(info.error)}</p>` : info ? `<section class="choices" aria-label="${tr("Settings for this model", "Einstellungen für dieses Modell")}">
-      ${choiceHTML("maxContext", tr("Context", "Kontext"), contextOptions(info), info.maxContext, busy, info.contextHint || "", tr("Maximum conversation length in tokens. Larger context needs more VRAM, leaving less room for model experts.", "Maximale Gesprächslänge in Token. Mehr Kontext braucht mehr VRAM und lässt weniger Platz für Modell-Experten."))}
+      ${choiceHTML("maxContext", tr("Context", "Kontext"), contextOptions(info), info.maxContext, busy, info.contextHint || "", m.dense ? tr("Maximum conversation length in tokens. The model and the context share the graphics memory.", "Maximale Gesprächslänge in Token. Modell und Kontext teilen sich den Grafikspeicher.") : tr("Maximum conversation length in tokens. Larger context needs more VRAM, leaving less room for model experts.", "Maximale Gesprächslänge in Token. Mehr Kontext braucht mehr VRAM und lässt weniger Platz für Modell-Experten."))}
       ${info.canMultiSlot ? choiceHTML("slots", tr("Parallel conversations", "Gespräche gleichzeitig"), [...new Set([1, 2, 4, info.slots])].sort((a, b) => a - b).map((v) => [v, v]), info.slots, busy, info.slotsHint || "", tr("How many requests can run at the same time. More slots use extra VRAM and RAM.", "Wie viele Anfragen gleichzeitig laufen können. Mehr Slots belegen zusätzliches VRAM und RAM.")) : ""}
       ${info.canVision ? choiceHTML("vision", tr("Understand pictures", "Bilder verstehen"), [
           ["off", tr("Off", "Aus"), tr("Vision encoder stays unloaded to save memory.", "Bild-Encoder bleibt entladen, um Speicher zu sparen.")],
@@ -968,8 +971,9 @@ const actions = {
     const other = state.server.running;
     const choice = await ask({
       title: tr("Start a test run?", "Testlauf starten?"),
-      text: tr(`Quick tuning (~2–4 min) benchmarks CPU threads, prompt CPU share and adaptive swaps on real fixtures.\n\nLong-text test checks very long prompts, the VRAM expert split and the RAM: whether a stored RAM budget is still needed and what turning pictures off would bring (takes longer).${other ? "\n\nThe running model is stopped for this." : ""}`, `Schnell-Optimierung (~2–4 Min.) misst CPU-Threads, Prefill-Anteil und Adaptive Swaps auf echten Benchmarks.\n\nLangtext-Test prüft sehr lange Texte, die VRAM-Experten-Aufteilung und den RAM: ob ein gespeichertes RAM-Budget noch nötig ist und was es ohne Bilder brächte (dauert länger).${other ? "\n\nDas laufende Modell wird dafür beendet." : ""}`),
-      ok: tr("Quick tuning", "Schnell-Optimierung"),
+      text: m.dense ? tr(`This model has no experts that could be divided between VRAM and RAM. It is always completely on the card, so the test only measures the speed.\n\nThe quick measurement uses Basalt's own benchmarks, the long-text test reads very long texts.${other ? "\n\nThe running model is stopped for this." : ""}`, `Dieses Modell hat keine Experten, die sich auf VRAM und RAM aufteilen ließen. Es liegt immer komplett auf der Karte, der Test misst deshalb nur das Tempo.\n\nDie Schnellmessung nutzt Basalts eigene Benchmarks, der Langtext-Test liest sehr lange Texte ein.${other ? "\n\nDas laufende Modell wird dafür beendet." : ""}`)
+        : tr(`Quick tuning (~2–4 min) benchmarks CPU threads, prompt CPU share and adaptive swaps on real fixtures.\n\nLong-text test checks very long prompts, the VRAM expert split and the RAM: whether a stored RAM budget is still needed and what turning pictures off would bring (takes longer).${other ? "\n\nThe running model is stopped for this." : ""}`, `Schnell-Optimierung (~2–4 Min.) misst CPU-Threads, Prefill-Anteil und Adaptive Swaps auf echten Benchmarks.\n\nLangtext-Test prüft sehr lange Texte, die VRAM-Experten-Aufteilung und den RAM: ob ein gespeichertes RAM-Budget noch nötig ist und was es ohne Bilder brächte (dauert länger).${other ? "\n\nDas laufende Modell wird dafür beendet." : ""}`),
+      ok: m.dense ? tr("Quick measurement", "Schnellmessung") : tr("Quick tuning", "Schnell-Optimierung"),
       alt: tr("Long-text test", "Langtext-Test"),
     });
     if (choice !== "yes" && choice !== "alt") return;
@@ -993,7 +997,7 @@ const actions = {
     const lines = [
       ...(info.warnings || []).map((w) => tr(`Warning: ${w}`, `Hinweis: ${w}`)),
       ...info.items,
-      ...(info.measurement?.variants || []).map(variantText),
+      ...(info.measurement?.variants || []).map((v) => variantText(v, m?.dense)),
     ];
     const res = await ask({
       title: tr("How this model is set up", "So ist das Modell eingestellt"),
