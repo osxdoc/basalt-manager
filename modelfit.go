@@ -35,6 +35,69 @@ var archRefusesGPUPeer = map[string]bool{
 	"museglimmer": true,
 }
 
+// acceptsTensor says whether a model runs --gpu-mode tensor (Basalt v0.11.0:
+// Qwen4-35B-A3B and Mistral 5 Nano, two cards).
+func acceptsTensor(m LocalModel) bool {
+	return m.Arch == "mistral5" || (m.Arch == "qwen4exp" && isQwen4_35B(m.ModelName, m.FileName))
+}
+
+// tensorOneSlot says whether this GPU mode limits m to one conversation and no
+// pictures: Mistral 5 Nano in tensor mode refuses --vision and --max-running.
+func tensorOneSlot(m LocalModel, writtenMode string) bool {
+	return m.Arch == "mistral5" && writtenMode == "tensor"
+}
+
+// writtenGPUMode is the gpu-mode the config writer uses ("" on one card).
+func writtenGPUMode(m LocalModel, form ServerConfigForm) string {
+	gpu, mode := form.GPU, form.GPUMode
+	if ov, ok := lookupOverride(form, m); ok {
+		if strings.TrimSpace(ov.GPU) != "" {
+			gpu = ov.GPU
+		}
+		if strings.TrimSpace(ov.GPUMode) != "" {
+			mode = ov.GPUMode
+		}
+	}
+	if !isMultiGPUSpec(gpu) {
+		return ""
+	}
+	mode, _ = gpuModeFor(m, mode)
+	return mode
+}
+
+const kvDiskMinResident = 20480
+
+// kvDiskFor returns the kv-disk folder to write for model m ("" = none).
+// Basalt v0.11.0 refuses it without int8 KV and an explicit kv-resident, with
+// more than one conversation, and with a layer split.
+func kvDiskFor(m LocalModel, form ServerConfigForm) (dir string, note string) {
+	dir = strings.TrimSpace(form.KVDisk)
+	if dir == "" {
+		return "", ""
+	}
+	resident, _ := parseOptInt(form.KVResident)
+	mode := writtenGPUMode(m, form)
+	why := ""
+	switch {
+	case m.Arch != "qwen4exp":
+		why = tr("only Qwen4-35B-A3B and Flash-Next support it", "nur Qwen4-35B-A3B und Flash-Next unterstützen das")
+	case kvTypeFor(m, form) != "int8":
+		why = tr("it needs the KV format int8", "es braucht das KV-Format int8")
+	case resident < kvDiskMinResident:
+		why = fmt.Sprintf(tr("it needs kv-resident of at least %d", "es braucht kv-resident ab %d"), kvDiskMinResident)
+	case effectiveSlots(m, formSlotsFor(m, form)) > 1:
+		why = tr("it allows only one conversation at a time", "es erlaubt nur ein Gespräch gleichzeitig")
+	case mode == "split" || mode == "tensor":
+		why = fmt.Sprintf(tr("it does not run with gpu-mode %s", "es läuft nicht mit gpu-mode %s"), mode)
+	case mode == "peer" && !form.NoPromptSplit:
+		why = tr("in peer mode it needs no-prompt-split", "im Peer-Modus braucht es no-prompt-split")
+	}
+	if why != "" {
+		return "", fmt.Sprintf(tr("kv-disk is not written for %s: %s.", "kv-disk wird für %s nicht geschrieben: %s."), m.Alias, why)
+	}
+	return dir, ""
+}
+
 // archVisionDynamicOnly lists architectures whose only image mode is
 // --vision dynamic (cpu and a GPU sidecar are refused).
 var archVisionDynamicOnly = map[string]bool{
@@ -61,6 +124,13 @@ func gpuModeFor(m LocalModel, requested string) (mode string, note string) {
 	mode = strings.ToLower(strings.TrimSpace(requested))
 	if mode == "split" && archRefusesGPUSplit[m.Arch] {
 		return "peer", fmt.Sprintf(tr("gpu-mode=split is written as peer for %s: this model refuses a layer split.", "gpu-mode=split wird für %s als peer geschrieben: dieses Modell lehnt einen Layer-Split ab."), m.Alias)
+	}
+	if mode == "tensor" && !acceptsTensor(m) {
+		mode = "peer"
+		if archRefusesGPUPeer[m.Arch] || m.Arch == "qwen35" {
+			mode = "split"
+		}
+		return mode, fmt.Sprintf(tr("gpu-mode=tensor is written as %s for %s: only Qwen4-35B-A3B and Mistral 5 Nano run it.", "gpu-mode=tensor wird als %s für %s geschrieben: nur Qwen4-35B-A3B und Mistral 5 Nano können das."), mode, m.Alias)
 	}
 	if mode == "peer" && archRefusesGPUPeer[m.Arch] {
 		return "split", fmt.Sprintf(tr("gpu-mode=peer is written as split for %s: a dense model has no experts to move out.", "gpu-mode=peer wird für %s als split geschrieben: ein dichtes Modell hat keine Experten zum Auslagern."), m.Alias)
@@ -110,8 +180,19 @@ func modelFitNotes(m LocalModel, form ServerConfigForm) []fitNote {
 	if ov, ok := lookupOverride(form, m); ok && strings.TrimSpace(ov.Vision) != "" {
 		req = ov.Vision
 	}
-	if _, n := visionFor(m, req); n != "" {
+	vision, n := visionFor(m, req)
+	if tensorOneSlot(m, writtenGPUMode(m, form)) {
+		if vision != "" {
+			notes = append(notes, fitNote{"vision", fmt.Sprintf(tr("Pictures are off for %s: this model refuses them in tensor mode.", "Bilder sind für %s aus: dieses Modell lehnt sie im Tensor-Modus ab."), m.Alias)})
+		}
+		if effectiveSlots(m, formSlotsFor(m, form)) > 1 {
+			notes = append(notes, fitNote{"max-running", fmt.Sprintf(tr("%s runs one conversation at a time in tensor mode.", "%s führt im Tensor-Modus nur ein Gespräch gleichzeitig."), m.Alias)})
+		}
+	} else if n != "" {
 		notes = append(notes, fitNote{"vision", n})
+	}
+	if _, n := kvDiskFor(m, form); n != "" {
+		notes = append(notes, fitNote{"kv-disk", n})
 	}
 	return notes
 }

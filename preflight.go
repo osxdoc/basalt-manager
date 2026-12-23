@@ -123,6 +123,10 @@ func (a *App) runModelMemoryDryRun(exe string, m LocalModel, form ServerConfigFo
 	}
 	ctxVal := effectiveContext(m, form)
 	slots := effectiveSlots(m, formSlotsFor(m, form))
+	oneSlotOnly := tensorOneSlot(m, writtenGPUMode(m, form))
+	if oneSlotOnly {
+		slots = 1
+	}
 	kvReq := strings.TrimSpace(form.KV)
 	if hasOv && strings.TrimSpace(ov.KV) != "" {
 		kvReq = strings.TrimSpace(ov.KV)
@@ -171,7 +175,7 @@ func (a *App) runModelMemoryDryRun(exe string, m LocalModel, form ServerConfigFo
 	if hasOv && strings.TrimSpace(ov.Vision) != "" {
 		visionReq = ov.Vision
 	}
-	if v, _ := visionFor(m, visionReq); v == "dynamic" {
+	if v, _ := visionFor(m, visionReq); v == "dynamic" && !oneSlotOnly {
 		// Bare engine switch plans the dynamic image encoder's buffers/headroom.
 		args = append(args, "--vision")
 	}

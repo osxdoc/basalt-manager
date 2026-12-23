@@ -1,6 +1,6 @@
 import { tr } from "./lang.js";
 
-// Complete Basalt v0.10.0 advanced options schema (verified against data/flags.toml & basalt_config.schema.json)
+// Complete Basalt v0.11.0 advanced options schema (verified against data/flags.toml & basalt_config.schema.json)
 
 export const DEFAULT_ADVANCED_FORM = {
   // Multi-GPU & Hardware
@@ -52,6 +52,7 @@ export const DEFAULT_ADVANCED_FORM = {
   // KV-Cache, Slots & RoPE / YaRN
   kvPool: "",
   kvResident: "",
+  kvDisk: "",
   ropeScaling: "",
   ropeScale: "",
   ropeFreqBase: "",
@@ -96,6 +97,8 @@ export const DEFAULT_ADVANCED_FORM = {
   // Conversation-Cache & Checkpoints
   convIdleSeconds: "",
   convCacheEviction: "",
+  convCacheParkMode: "",
+  convCachePageLock: "",
   convCacheSlots: "",
   convCacheMinFreeMib: "",
   convCacheMinTokens: "",
@@ -113,6 +116,7 @@ export const DEFAULT_ADVANCED_FORM = {
   // Vision, Video & Medien
   visionExe: "",
   mediaCache: false,
+  visionCacheMib: "",
   videoMaxTokens: "",
   imageUrlHosts: "",
   imageDirs: "",
@@ -167,7 +171,7 @@ export const ADVANCED_SECTIONS = [
     label: "Multi-GPU & CPU",
     fields: [
       { key: "gpu", flag: "--gpu", label: tr("GPU selection", "GPU-Auswahl"), type: "text", placeholder: tr("0 (or 0,1 or all)", "0 (oder 0,1 oder all)"), hint: tr("First GPU = main card. With 2 or more GPUs also set gpu-mode.", "Erste GPU = Main-Card. Bei >=2 GPUs auch gpu-mode setzen.") },
-      { key: "gpuMode", flag: "--gpu-mode", label: tr("GPU mode", "GPU-Modus"), type: "select", options: [["", "— (Single GPU) —"], ["peer", tr("peer (main + helpers / copies)", "peer (Main + Helfer / Kopien)")], ["split", tr("split (layer split, 2-chain v0.7.3)", "split (Layer-Split, 2-Chain v0.7.3)")], ["tensor", tr("tensor (tensor parallel)", "tensor (Tensor-Parallel)")], ["pool", tr("pool (1 replica per GPU, v0.7.0)", "pool (1 Replikat pro GPU, v0.7.0)")]], hint: tr("Only active with 2 or more GPUs. Since v0.7.3 peer also holds copies and MXFP8.", "Nur bei 2+ GPUs aktiv. Peer hält ab v0.7.3 auch Kopien & MXFP8.") },
+      { key: "gpuMode", flag: "--gpu-mode", label: tr("GPU mode", "GPU-Modus"), type: "select", options: [["", "— (Single GPU) —"], ["peer", tr("peer (main + helpers / copies)", "peer (Main + Helfer / Kopien)")], ["split", tr("split (layer split, 2-chain v0.7.3)", "split (Layer-Split, 2-Chain v0.7.3)")], ["tensor", tr("tensor (Qwen4-35B-A3B, Mistral 5 Nano; 2 cards, v0.11.0)", "tensor (Qwen4-35B-A3B, Mistral 5 Nano; 2 Karten, v0.11.0)")], ["pool", tr("pool (1 replica per GPU, v0.7.0)", "pool (1 Replikat pro GPU, v0.7.0)")]], hint: tr("Only active with 2 or more GPUs. Since v0.7.3 peer also holds copies and MXFP8.", "Nur bei 2+ GPUs aktiv. Peer hält ab v0.7.3 auch Kopien & MXFP8.") },
       { key: "gpuShare", flag: "--gpu-share", label: tr("GPU shares", "GPU-Anteile"), type: "text", placeholder: tr("e.g. 3,1", "z.B. 3,1"), hint: tr("Relative share per GPU, in the order of --gpu.", "Relative Anteile je GPU in Reihenfolge von --gpu.") },
       { key: "peerReserveMib", flag: "--peer-reserve-mib", label: tr("Peer VRAM reserve (MiB)", "Peer VRAM-Reserve (MiB)"), type: "text", placeholder: tr("600 (or a list, e.g. 600,1200)", "600 (oder Liste z.B. 600,1200)"), badge: "v0.9.0", hint: tr("Free VRAM on peer cards (default: 600 MiB). One value, or a comma-separated list per peer in --gpu order.", "Freier VRAM auf Peer-Karten (Standard: 600 MiB). Einzelwert oder kommagetrennte Liste pro Peer in --gpu-Reihenfolge.") },
       { key: "peerAdaptSwaps", flag: "--peer-adapt-swaps", label: tr("Peer adaptive swaps", "Peer Adaptive Swaps"), type: "number", placeholder: tr("same as adapt-swaps", "wie adapt-swaps"), hint: tr("Max. swaps per round on the peer GPU (0 = freeze).", "Max. Swaps pro Runde auf Peer-GPU (0 = einfrieren).") },
@@ -226,6 +230,7 @@ export const ADVANCED_SECTIONS = [
     fields: [
       { key: "kvPool", flag: "--kv-pool", label: tr("KV pool floor (on|full|N)", "KV-Pool Floor (on|full|N)"), type: "text", placeholder: tr("on (default), full or e.g. 300k / 1M", "on (Standard), full oder z.B. 300k / 1M"), badge: "v0.8.0", hint: tr("on = dynamic; full = full context reserved for every slot; a number (300000, 300k, 1M) = tokens reserved from the start (replaces the removed 'off').", "on = dynamisch; full = alle Slots fest auf vollem Kontext; Zahl (300000, 300k, 1M) = reservierter Token-Floor ab Start (ersetzt entferntes 'off').") },
       { key: "kvResident", flag: "--kv-resident", label: tr("KV resident (cells in VRAM)", "KV-Resident (Zellen in VRAM)"), type: "number", placeholder: tr("0 (off; min 20480)", "0 (aus; min 20480)"), badge: "v0.7.2/3", hint: tr("Keeps N KV cells in VRAM, the rest in pinned RAM (Flash-Next, Qwen4, 27B).", "Hält N KV-Zellen im VRAM, Rest im pinned RAM (Flash-Next, Qwen4, 27B).") },
+      { key: "kvDisk", flag: "--kv-disk", label: tr("KV on disk (folder)", "KV auf der SSD (Ordner)"), type: "text", placeholder: tr("off", "aus"), badge: "v0.11.0", hint: tr("Qwen4/Flash-Next: keeps the KV cells beyond kv-resident on the SSD instead of in RAM. Needs KV int8, kv-resident from 20480 and one conversation; the conversation cache is then off.", "Qwen4/Flash-Next: Hält KV-Zellen jenseits von kv-resident auf der SSD statt im RAM. Braucht KV int8, kv-resident ab 20480 und ein einzelnes Gespräch; der Gesprächs-Cache ist dann aus.") },
       { key: "ropeScaling", flag: "--rope-scaling", label: tr("RoPE scaling", "RoPE Scaling"), type: "select", options: [["", tr("auto (model default)", "auto (Modell-Default)")], ["none", "none"], ["linear", "linear"], ["yarn", "yarn"]], hint: tr("Context extension (Flash-Next and Qwen3.8-27B).", "Kontext-Erweiterung (Flash-Next & Qwen3.8-27B).") },
       { key: "ropeScale", flag: "--rope-scale", label: tr("RoPE scale factor", "RoPE Scale Faktor"), type: "text", placeholder: tr("1 (e.g. 2 or 4)", "1 (z.B. 2 oder 4)"), hint: tr("Scale factor for linear / yarn.", "Skalierungsfaktor für linear / yarn.") },
       { key: "ropeFreqBase", flag: "--rope-freq-base", label: tr("RoPE freq base", "RoPE Freq Base"), type: "text", placeholder: tr("0 (model default)", "0 (Modell-Default)"), hint: tr("Raw RoPE base value.", "Roher RoPE-Basiswert.") },
@@ -282,6 +287,8 @@ export const ADVANCED_SECTIONS = [
     fields: [
       { key: "convIdleSeconds", flag: "--conversation-idle-seconds", label: tr("Move idle chats out (sec.)", "Inaktive Chats auslagern (Sek.)"), type: "number", placeholder: tr("0 (never)", "0 (nie)"), badge: "v0.9.0", hint: tr("Moves idle conversations out of VRAM after S seconds without a turn (to the RAM/disk cache, or drops them) and frees expert cache.", "Lagert inaktive Konversationen nach S Sekunden ohne Turn aus dem VRAM aus (in RAM/Disk-Cache oder Drop) und gibt Expert-Cache frei.") },
       { key: "convCacheEviction", flag: "--conversation-cache-eviction", label: tr("RAM cache eviction", "RAM-Cache Verdrängung"), type: "select", badge: "v0.7.1", options: [["", tr("lru (default, oldest first)", "lru (Standard — älteste zuerst)")], ["value", tr("value (least saving per MiB first)", "value (geringste Einsparung/MiB zuerst)")]], hint: tr("Decides which parked conversation goes first when RAM is short (v0.7.3: page-locked RAM).", "Steuert, welche geparkte Konversation bei RAM-Druck weicht (v0.7.3: RAM page-locked).") },
+      { key: "convCacheParkMode", flag: "--conversation-cache-park-mode", label: tr("Way to the disk cache", "Weg in den Disk-Cache"), type: "select", badge: "v0.11.0", options: [["", tr("auto (default)", "auto (Standard)")], ["stream", tr("stream (straight to disk)", "stream (direkt auf die SSD)")], ["image", tr("image (through RAM, as before v0.11.0)", "image (über den RAM, wie vor v0.11.0)")]], hint: tr("auto writes straight to disk when RAM cannot hold the conversation.", "auto schreibt direkt auf die SSD, wenn das Gespräch nicht in den RAM passt.") },
+      { key: "convCachePageLock", flag: "--conversation-cache-page-lock", label: tr("Lock the RAM cache", "RAM-Cache sperren"), type: "select", badge: "v0.11.0", options: [["", tr("on (default)", "on (Standard)")], ["off", tr("off (Windows may swap it out)", "off (Windows darf auslagern)")]], hint: tr("Turn it off if parking a conversation is slow on this PC.", "Ausschalten, wenn das Parken von Gesprächen auf diesem PC lange dauert.") },
       { key: "convCacheSlots", flag: "--conversation-cache-slots", label: tr("Max. parked conversations", "Max. geparkte Gespräche"), type: "number", placeholder: "4", hint: tr("Not counting the conversations held by idle slots.", "Ohne die eigenen Konversationen leerlaufender Slots.") },
       { key: "convCacheMinFreeMib", flag: "--conversation-cache-min-free-mib", label: tr("Min. free RAM (MiB)", "Min. freies RAM (MiB)"), type: "number", placeholder: "2560", hint: tr("Physical RAM that must stay free when parking.", "Physisches RAM, das beim Parken frei bleiben muss.") },
       { key: "convCacheMinTokens", flag: "--conversation-cache-min-tokens", label: tr("Min. tokens (RAM parking)", "Min. Tokens (RAM-Park)"), type: "number", placeholder: "0", hint: tr("Park only conversations of N tokens or more in RAM.", "Nur Gespräche ab N Tokens im RAM parken.") },
@@ -291,7 +298,7 @@ export const ADVANCED_SECTIONS = [
       { key: "convCacheDir", flag: "--conversation-cache-dir", label: tr("Disk cache folder", "Disk-Cache Ordner"), type: "text", placeholder: tr("default cache folder", "Standard-Cache-Ordner"), hint: tr("Separate folder for the disk tier.", "Eigener Ordner für den Disk-Tier.") },
       { key: "promptCache", flag: "--prompt-cache", label: tr("Prompt checkpoints per chat", "Prompt-Checkpoints / Chat"), type: "number", placeholder: tr("6 (0 = off)", "6 (0 = aus)"), hint: tr("Checkpoints per conversation (~118 MB RAM each with Flash-Next).", "Checkpoints je Konversation (~118 MB RAM/Stück bei Flash-Next).") },
       { key: "checkpointPoolMib", flag: "--checkpoint-pool-mib", label: tr("Checkpoint pool (MiB)", "Checkpoint-Pool (MiB)"), type: "number", placeholder: "4096", hint: tr("Page-locked RAM pool shared by the checkpoints of all slots.", "Gemeinsamer Page-Locked-RAM-Pool aller Slot-Checkpoints.") },
-      { key: "promptCacheEvery", flag: "--prompt-cache-every", label: tr("Checkpoint every N tokens", "Checkpoint alle N Tokens"), type: "number", placeholder: tr("16384 (0 = off)", "16384 (0 = aus)"), hint: tr("Flash-Next/Qwen4: an extra checkpoint every N new tokens.", "Flash-Next/Qwen4: Zusätzlicher Checkpoint alle N frischen Tokens.") },
+      { key: "promptCacheEvery", flag: "--prompt-cache-every", label: tr("Checkpoint every N tokens", "Checkpoint alle N Tokens"), type: "number", placeholder: tr("0 (off)", "0 (aus)"), hint: tr("Flash-Next/Qwen4: also checkpoints a long message every N tokens, its deepest four. Works since v0.11.0 and needs every expert in VRAM.", "Flash-Next/Qwen4: Setzt in langen Nachrichten alle N Tokens einen Checkpoint, die letzten vier bleiben. Wirkt ab v0.11.0 und braucht alle Experten im VRAM.") },
       { key: "promptCacheRoot", flag: "--prompt-cache-root", label: tr("System prompt root (tokens)", "System-Prompt Root (Tokens)"), type: "number", placeholder: tr("2048 (0 = off)", "2048 (0 = aus)"), hint: tr("Checkpoint at the end of the system prompt, from N tokens.", "Checkpoint am Ende des System-Prompts ab N Tokens.") },
       { key: "turnToken", flag: "--turn-token", label: tr("Turn token ID", "Turn-Token ID"), type: "number", placeholder: "248045", hint: tr("Token ID that starts a chat turn.", "Token-ID für Chat-Turn-Beginn.") },
       { key: "tailRoleToken", flag: "--tail-role-token", label: tr("Tail role token ID", "Tail-Role Token ID"), type: "number", placeholder: tr("-1 (off)", "-1 (aus)"), hint: tr("Keeps the checkpoint before a short closing turn.", "Behält Checkpoint vor kurzem Abschluss-Turn.") },
@@ -303,6 +310,7 @@ export const ADVANCED_SECTIONS = [
     fields: [
       { key: "visionExe", flag: "--vision-exe", label: tr("Sidecar vision binary", "Sidecar Vision Binary"), type: "text", placeholder: "bin\\basalt-vision.exe", badge: "v0.7.2", hint: tr("Separate executable for --vision cpu or a GPU number.", "Eigene Executable für --vision cpu oder GPU-Nummer.") },
       { key: "mediaCache", flag: "--media-cache", label: tr("In-memory media cache", "In-Memory Media-Cache"), type: "checkbox", badge: "v0.7.2", hint: tr("Reuses picture embeddings with --vision dynamic.", "Wiederverwendung von Bild-Embeddings bei --vision dynamic.") },
+      { key: "visionCacheMib", flag: "--vision-cache-mib", label: tr("Picture cache (MiB)", "Bild-Cache (MiB)"), type: "number", placeholder: tr("1024 (0 = off)", "1024 (0 = aus)"), badge: "v0.11.0", hint: tr("RAM for pictures and videos already read. Raise it for long videos.", "RAM für bereits gelesene Bilder und Videos. Für lange Videos erhöhen.") },
       { key: "videoMaxTokens", flag: "--video-max-tokens", label: tr("Video max tokens", "Video Max-Tokens"), type: "number", placeholder: "8192 (64..262144)", hint: tr("Max. picture tokens over all frames of a video (needs FFmpeg 6–9).", "Max. Bild-Tokens über alle Frames eines Videos (benötigt FFmpeg 6–9).") },
       { key: "imageUrlHosts", flag: "--image-url-host", label: tr("Allowed image URL hosts", "Erlaubte Image-URL Hosts"), type: "text", placeholder: tr("comma-separated, e.g. img.example.com", "kommagetrennt, z.B. img.example.com"), hint: tr("http(s) image hosts allowed for remote clients.", "Für Remote-Clients erlaubte http(s)-Bildhosts.") },
       { key: "imageDirs", flag: "--image-dir", label: tr("Allowed image folders", "Erlaubte Image-Ordner"), type: "text", placeholder: tr("comma-separated, e.g. C:\\Pictures", "kommagetrennt, z.B. C:\\Bilder"), hint: tr("Local image folders allowed for remote clients.", "Für Remote-Clients erlaubte lokale Bildordner.") },

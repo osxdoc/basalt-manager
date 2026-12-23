@@ -4,6 +4,13 @@ All notable changes to Basalt Manager are documented in this file.
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-23
+
+- **Checked with Basalt v0.11.0:** New expert options `kv-disk`, `vision-cache-mib`, `conversation-cache-park-mode` and `conversation-cache-page-lock`. `prompt-cache-every` now shows its new default, 0 (off).
+- **Web console edits are kept:** Basalt's web console can now change the config file, which the manager writes anew at every start. If the file was changed, the manager keeps a copy as `configs\web-console-<time>.json` and tells you.
+- **Tensor mode:** `gpu-mode tensor` is written only for Qwen4-35B-A3B and Mistral 5 Nano. For Mistral 5 Nano the manager leaves out pictures and parallel conversations, which it refuses in this mode.
+- **Page file:** If Windows runs out of page file, the manager now says so.
+
 ## [2.10.1] - 2026-12-21
 
 - **One-click Basalt onboarding for standalone EXE:** Starting `Basalt-Manager.exe` in an empty folder now offers a direct **Install Basalt here** action with live download progress, SHA-256 verification against `release.json`, automatic transition into the setup check (`basalt doctor`), an **Open bin folder** shortcut for cuBLAS DLLs, improved `uv` discovery, and working `Show log` from setup screens.

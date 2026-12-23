@@ -1309,6 +1309,7 @@ function subscribe() {
     else if (p.error) toast(tr(`Download failed: ${p.error}`, `Download fehlgeschlagen: ${p.error}`));
     render();
   });
+  EventsOn("config:kept", (name) => toast(tr(`The config was changed outside the manager. Kept as configs\\${name}.`, `Die Konfiguration wurde außerhalb des Managers geändert. Kopie: configs\\${name}.`)));
   EventsOn("update:progress", async (p) => {
     state.update = p;
     render();

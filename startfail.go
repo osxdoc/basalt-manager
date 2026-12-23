@@ -63,6 +63,12 @@ func explainFailure(lines []string, exitCode, port int) StartFailure {
 	if has("address already in use", "10048", "only one usage of each socket") {
 		return portBusyFailure(port)
 	}
+	if has("commit charge used up", "make the page file larger") {
+		return StartFailure{
+			Title:  tr("The Windows page file is too small.", "Die Auslagerungsdatei von Windows ist zu klein."),
+			Detail: tr("Windows could not reserve more memory. Make the page file larger or let Windows manage its size.", "Windows konnte keinen weiteren Speicher reservieren. Vergrößere die Auslagerungsdatei oder lass Windows die Größe verwalten."),
+		}
+	}
 	if has("out of memory", "mib available", "does not fit", "not enough vram", "mib short") {
 		return StartFailure{
 			Title:  tr("The model does not fit your hardware like this.", "Das Modell passt so nicht auf deine Hardware."),

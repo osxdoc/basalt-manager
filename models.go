@@ -9,7 +9,7 @@ import (
 
 const (
 	AppTitle               = "Basalt Manager"
-	AppVersion             = "2.10.1"
+	AppVersion             = "2.11.0"
 	GitHubRepo             = "jesdga95/basalt"
 	GitHubLatestAPI        = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
 	GitHubReleasesAPI      = "https://api.github.com/repos/" + GitHubRepo + "/releases?per_page=6"
@@ -235,6 +235,9 @@ type AppState struct {
 	Measurements map[string]Measurement `json:"measurements,omitempty"`
 	// Language: "en" or "de"; empty follows Windows
 	Language string `json:"language,omitempty"`
+	// ActiveConfigSHA: SHA-256 of the gui_active.json this manager wrote last.
+	// Basalt's web console can edit that file since v0.11.0.
+	ActiveConfigSHA string `json:"active_config_sha,omitempty"`
 }
 
 type ContextLimitInfo struct {
@@ -503,6 +506,7 @@ type ServerConfigForm struct {
 	// KV-Cache, Slots & RoPE / YaRN
 	KVPool         string `json:"kvPool,omitempty"`
 	KVResident     string `json:"kvResident,omitempty"`
+	KVDisk         string `json:"kvDisk,omitempty"`
 	RopeScaling    string `json:"ropeScaling,omitempty"`
 	RopeScale      string `json:"ropeScale,omitempty"`
 	RopeFreqBase   string `json:"ropeFreqBase,omitempty"`
@@ -547,6 +551,8 @@ type ServerConfigForm struct {
 	// Conversation-Cache & Checkpoints (v0.7.1 - v0.9.0)
 	ConvIdleSeconds        string `json:"convIdleSeconds,omitempty"`
 	ConvCacheEviction      string `json:"convCacheEviction,omitempty"`
+	ConvCacheParkMode      string `json:"convCacheParkMode,omitempty"`
+	ConvCachePageLock      string `json:"convCachePageLock,omitempty"`
 	ConvCacheSlots         string `json:"convCacheSlots,omitempty"`
 	ConvCacheMinFreeMiB    string `json:"convCacheMinFreeMib,omitempty"`
 	ConvCacheMinTokens     string `json:"convCacheMinTokens,omitempty"`
@@ -564,6 +570,7 @@ type ServerConfigForm struct {
 	// Vision, Video & Medien
 	VisionExe       string `json:"visionExe,omitempty"`
 	MediaCache      bool   `json:"mediaCache,omitempty"`
+	VisionCacheMiB  string `json:"visionCacheMib,omitempty"`
 	VideoMaxTokens  string `json:"videoMaxTokens,omitempty"`
 	ImageURLHosts   string `json:"imageUrlHosts,omitempty"`
 	ImageDirs       string `json:"imageDirs,omitempty"`

@@ -267,6 +267,8 @@ func (a *App) saveState() {
 		SavedForm:      a.state.SavedForm,
 		Measurements:   a.state.Measurements,
 		Language:       a.state.Language,
+
+		ActiveConfigSHA: a.state.ActiveConfigSHA,
 	}
 	stateFile := a.stateFile
 	a.mu.RUnlock()

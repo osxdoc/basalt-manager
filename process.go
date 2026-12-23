@@ -558,6 +558,7 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 		if mMultiGPU && mGPUMode != "" {
 			entry["gpu-mode"], _ = gpuModeFor(m, mGPUMode)
 		}
+		oneSlotOnly := tensorOneSlot(m, writtenGPUMode(m, form))
 		if mMultiGPU && mGPUShare != "" {
 			entry["gpu-share"] = mGPUShare
 		}
@@ -584,14 +585,20 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 				entry["spec"] = mSpecVal
 			}
 		}
-		if v, _ := visionFor(m, mVision); v != "" {
+		if v, _ := visionFor(m, mVision); v != "" && !oneSlotOnly {
 			entry["vision"] = v
 			if v != "dynamic" && strings.TrimSpace(form.VisionExe) != "" {
 				entry["vision-exe"] = strings.TrimSpace(form.VisionExe)
 			}
 		}
-		if m.SupportsMultiSlot && mSlots > 1 {
+		if m.SupportsMultiSlot && mSlots > 1 && !oneSlotOnly {
 			entry["max-running"] = mSlots
+		}
+		if dir, _ := kvDiskFor(m, form); dir != "" {
+			entry["kv-disk"] = dir
+			// The engine refuses conversation parking beside it.
+			entry["conversation-cache-mib"] = 0
+			entry["conversation-cache-disk-mib"] = 0
 		}
 		if kvPoolVal, ok, _ := kvPoolFor(m, form.KVPool); ok {
 			limit, limited := fitKVLimitFor(fitOverrides, m.FileName)
@@ -935,6 +942,12 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 	if s := strings.ToLower(strings.TrimSpace(form.ConvCacheEviction)); s == "lru" || s == "value" {
 		engineCfg["conversation-cache-eviction"] = s
 	}
+	if s := strings.ToLower(strings.TrimSpace(form.ConvCacheParkMode)); s == "auto" || s == "stream" || s == "image" {
+		engineCfg["conversation-cache-park-mode"] = s
+	}
+	if s := strings.ToLower(strings.TrimSpace(form.ConvCachePageLock)); s == "on" || s == "off" {
+		engineCfg["conversation-cache-page-lock"] = s
+	}
 	if v, ok := parseOptInt(form.ConvCacheSlots); ok && v >= 0 {
 		engineCfg["conversation-cache-slots"] = v
 	}
@@ -978,6 +991,9 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 	// Media / Misc MODEL_OPTIONS & Stalled requests
 	if form.MediaCache {
 		engineCfg["media-cache"] = true
+	}
+	if v, ok := parseOptInt(form.VisionCacheMiB); ok && v >= 0 {
+		engineCfg["vision-cache-mib"] = v
 	}
 	if v, ok := parseOptInt(form.VideoMaxTokens); ok && v >= 64 && v <= 262144 {
 		engineCfg["video-max-tokens"] = v
@@ -1301,9 +1317,14 @@ func (a *App) startServer(form ServerConfigForm, autoRestart bool) (ServerTeleme
 	if err != nil {
 		return a.GetServerTelemetry(), err
 	}
-	if err := os.WriteFile(cfgPath, append(data, '\n'), 0644); err != nil {
+	a.keepConsoleEdits(cfgPath)
+	data = append(data, '\n')
+	if err := os.WriteFile(cfgPath, data, 0644); err != nil {
 		return a.GetServerTelemetry(), err
 	}
+	a.mu.Lock()
+	a.state.ActiveConfigSHA = configSHA(data)
+	a.mu.Unlock()
 
 	args, apiKey := a.buildServeCLIArgs(form, cfgPath, false)
 	if form.LAN && strings.TrimSpace(form.APIKey) == "" && strings.TrimSpace(form.APIKeyFile) == "" && apiKey != "" {

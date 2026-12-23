@@ -722,6 +722,7 @@ export namespace main {
 	    smoothingCurve?: string;
 	    kvPool?: string;
 	    kvResident?: string;
+	    kvDisk?: string;
 	    ropeScaling?: string;
 	    ropeScale?: string;
 	    ropeFreqBase?: string;
@@ -760,6 +761,8 @@ export namespace main {
 	    routePrior?: string;
 	    convIdleSeconds?: string;
 	    convCacheEviction?: string;
+	    convCacheParkMode?: string;
+	    convCachePageLock?: string;
 	    convCacheSlots?: string;
 	    convCacheMinFreeMib?: string;
 	    convCacheMinTokens?: string;
@@ -775,6 +778,7 @@ export namespace main {
 	    tailRoleToken?: string;
 	    visionExe?: string;
 	    mediaCache?: boolean;
+	    visionCacheMib?: string;
 	    videoMaxTokens?: string;
 	    imageUrlHosts?: string;
 	    imageDirs?: string;
@@ -889,6 +893,7 @@ export namespace main {
 	        this.smoothingCurve = source["smoothingCurve"];
 	        this.kvPool = source["kvPool"];
 	        this.kvResident = source["kvResident"];
+	        this.kvDisk = source["kvDisk"];
 	        this.ropeScaling = source["ropeScaling"];
 	        this.ropeScale = source["ropeScale"];
 	        this.ropeFreqBase = source["ropeFreqBase"];
@@ -927,6 +932,8 @@ export namespace main {
 	        this.routePrior = source["routePrior"];
 	        this.convIdleSeconds = source["convIdleSeconds"];
 	        this.convCacheEviction = source["convCacheEviction"];
+	        this.convCacheParkMode = source["convCacheParkMode"];
+	        this.convCachePageLock = source["convCachePageLock"];
 	        this.convCacheSlots = source["convCacheSlots"];
 	        this.convCacheMinFreeMib = source["convCacheMinFreeMib"];
 	        this.convCacheMinTokens = source["convCacheMinTokens"];
@@ -942,6 +949,7 @@ export namespace main {
 	        this.tailRoleToken = source["tailRoleToken"];
 	        this.visionExe = source["visionExe"];
 	        this.mediaCache = source["mediaCache"];
+	        this.visionCacheMib = source["visionCacheMib"];
 	        this.videoMaxTokens = source["videoMaxTokens"];
 	        this.imageUrlHosts = source["imageUrlHosts"];
 	        this.imageDirs = source["imageDirs"];

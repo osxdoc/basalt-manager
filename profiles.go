@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // stripJSONLineComments strips // comments outside double-quoted JSON strings (Basalt v0.7.3).
@@ -95,7 +98,7 @@ func (a *App) ListConfigProfiles() []ConfigProfileSummary {
 				continue
 			}
 			low := strings.ToLower(e.Name())
-			if !strings.HasSuffix(low, ".json") || strings.Contains(low, ".totals.") || low == "gui_active.json" {
+			if !strings.HasSuffix(low, ".json") || strings.Contains(low, ".totals.") || low == "gui_active.json" || low == "gui_active.prev.json" {
 				continue
 			}
 			stem := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
@@ -106,6 +109,34 @@ func (a *App) ListConfigProfiles() []ConfigProfileSummary {
 		profiles = []ConfigProfileSummary{}
 	}
 	return profiles
+}
+
+func configSHA(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// keepConsoleEdits saves a copy of gui_active.json when someone else changed it
+// since this manager wrote it (Basalt's web console can, since v0.11.0). The
+// manager writes the file anew at every start, so the change would be lost.
+func (a *App) keepConsoleEdits(cfgPath string) {
+	a.mu.RLock()
+	last := a.state.ActiveConfigSHA
+	a.mu.RUnlock()
+	if last == "" {
+		return
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil || configSHA(data) == last {
+		return
+	}
+	kept := filepath.Join(filepath.Dir(cfgPath), "web-console-"+time.Now().Format("20060102-150405")+".json")
+	if err := os.WriteFile(kept, data, 0644); err != nil {
+		a.emitLog(fmt.Sprintf(tr("[manager] The config was changed outside the manager, but the copy failed: %v", "[manager] Die Konfiguration wurde außerhalb des Managers geändert, die Kopie ist aber fehlgeschlagen: %v"), err), "err")
+		return
+	}
+	a.emitLog(fmt.Sprintf(tr("[manager] The config was changed outside the manager, for example in Basalt's web console. This start uses the manager's settings. The changed file is kept as %s; set what you want to keep in the manager.", "[manager] Die Konfiguration wurde außerhalb des Managers geändert, zum Beispiel in der Web-Konsole von Basalt. Dieser Start nutzt die Einstellungen des Managers. Die geänderte Datei liegt als %s bereit; stelle im Manager ein, was du behalten willst."), kept), "warn")
+	a.emitEvent("config:kept", filepath.Base(kept))
 }
 
 var safeProfileNameRe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
@@ -505,6 +536,18 @@ func (a *App) LoadConfigProfile(path string) (ServerConfigForm, error) {
 		if v, ok := eng["kv-resident"]; ok {
 			form.KVResident = jsonToString(v)
 		}
+		if v, ok := eng["kv-disk"]; ok {
+			form.KVDisk = jsonToString(v)
+		}
+		if v, ok := eng["conversation-cache-park-mode"]; ok {
+			form.ConvCacheParkMode = jsonToString(v)
+		}
+		if v, ok := eng["conversation-cache-page-lock"]; ok {
+			form.ConvCachePageLock = jsonToString(v)
+		}
+		if v, ok := eng["vision-cache-mib"]; ok {
+			form.VisionCacheMiB = jsonToString(v)
+		}
 		if v, ok := eng["rope-scaling"]; ok {
 			form.RopeScaling = jsonToString(v)
 		}
@@ -676,6 +719,9 @@ func (a *App) LoadConfigProfile(path string) (ServerConfigForm, error) {
 				form.SelectedModelPaths = append(form.SelectedModelPaths, matchedPath)
 			}
 
+			if v, ok := mMap["kv-disk"]; ok && form.KVDisk == "" {
+				form.KVDisk = jsonToString(v)
+			}
 			if idx == 0 {
 				if v, ok := mMap["max-context"]; ok {
 					form.MaxContext = jsonToInt(v, 131072)

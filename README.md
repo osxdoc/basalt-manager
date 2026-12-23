@@ -50,7 +50,7 @@ Manage access, idle VRAM release, language, folders, automatic updates for both 
 
 The manager checks this when it opens, names what is missing and can set up the Python packages for you.
 
-Last checked with Basalt v0.10.0.
+Last checked with Basalt v0.11.0.
 
 ## Install
 
