@@ -24,11 +24,15 @@ export function DeleteModel(arg1:string):Promise<void>;
 
 export function DownloadModel(arg1:string,arg2:string):Promise<void>;
 
+export function EndBackgroundApps(arg1:Array<string>,arg2:Array<string>):Promise<main.EndAppsResult>;
+
 export function FetchHFFiles(arg1:string):Promise<Array<main.HFFile>>;
 
 export function FetchReleaseHistory():Promise<Array<main.ReleaseInfo>>;
 
 export function GetAutoInfo(arg1:main.ServerConfigForm):Promise<main.AutoInfo>;
+
+export function GetBackgroundApps():Promise<Array<main.BackgroundApp>>;
 
 export function GetInitialBundle():Promise<main.InitialBundle>;
 

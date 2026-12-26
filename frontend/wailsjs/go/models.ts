@@ -128,6 +128,30 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class ConfigDiffEntry {
+	    key: string;
+	    flag: string;
+	    scope: string;
+	    basaltDefault: string;
+	    effective: string;
+	    source: string;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConfigDiffEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.flag = source["flag"];
+	        this.scope = source["scope"];
+	        this.basaltDefault = source["basaltDefault"];
+	        this.effective = source["effective"];
+	        this.source = source["source"];
+	        this.reason = source["reason"];
+	    }
+	}
 	export class AutoInfo {
 	    fileName: string;
 	    maxContext: number;
@@ -146,9 +170,19 @@ export namespace main {
 	    hasLearned: boolean;
 	    contextHint?: string;
 	    slotsHint?: string;
+	    visionHint?: string;
 	    speedHint?: string;
+	    contextTip?: string;
+	    slotsTip?: string;
+	    visionTip?: string;
+	    speedTip?: string;
+	    planWarning?: string;
+	    planChecking?: boolean;
 	    warnings?: string[];
 	    items: string[];
+	    diff?: ConfigDiffEntry[];
+	    startCommand?: string;
+	    directCommand?: string;
 	    error?: string;
 	    measurement?: Measurement;
 	    stale: boolean;
@@ -176,9 +210,19 @@ export namespace main {
 	        this.hasLearned = source["hasLearned"];
 	        this.contextHint = source["contextHint"];
 	        this.slotsHint = source["slotsHint"];
+	        this.visionHint = source["visionHint"];
 	        this.speedHint = source["speedHint"];
+	        this.contextTip = source["contextTip"];
+	        this.slotsTip = source["slotsTip"];
+	        this.visionTip = source["visionTip"];
+	        this.speedTip = source["speedTip"];
+	        this.planWarning = source["planWarning"];
+	        this.planChecking = source["planChecking"];
 	        this.warnings = source["warnings"];
 	        this.items = source["items"];
+	        this.diff = this.convertValues(source["diff"], ConfigDiffEntry);
+	        this.startCommand = source["startCommand"];
+	        this.directCommand = source["directCommand"];
 	        this.error = source["error"];
 	        this.measurement = this.convertValues(source["measurement"], Measurement);
 	        this.stale = source["stale"];
@@ -201,6 +245,30 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class BackgroundApp {
+	    id: string;
+	    name: string;
+	    gpuMib: number;
+	    ramMib: number;
+	    processes: number;
+	    end: boolean;
+	    note?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackgroundApp(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.gpuMib = source["gpuMib"];
+	        this.ramMib = source["ramMib"];
+	        this.processes = source["processes"];
+	        this.end = source["end"];
+	        this.note = source["note"];
+	    }
 	}
 	export class BenchOptions {
 	    tests: string;
@@ -450,9 +518,14 @@ export namespace main {
 		    return a;
 		}
 	}
+	
 	export class ConfigPreview {
 	    json: string;
 	    cliArgs: string[];
+	    executable: string;
+	    startCommand: string;
+	    directCommand: string;
+	    diff: ConfigDiffEntry[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ConfigPreview(source);
@@ -462,7 +535,29 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.json = source["json"];
 	        this.cliArgs = source["cliArgs"];
+	        this.executable = source["executable"];
+	        this.startCommand = source["startCommand"];
+	        this.directCommand = source["directCommand"];
+	        this.diff = this.convertValues(source["diff"], ConfigDiffEntry);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class ConfigProfileSummary {
 	    name: string;
@@ -485,6 +580,24 @@ export namespace main {
 	    }
 	}
 	
+	export class EndAppsResult {
+	    ended: string[];
+	    failed: string[];
+	    gpuFreedMib: number;
+	    ramFreedGb: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new EndAppsResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ended = source["ended"];
+	        this.failed = source["failed"];
+	        this.gpuFreedMib = source["gpuFreedMib"];
+	        this.ramFreedGb = source["ramFreedGb"];
+	    }
+	}
 	export class GPUInfo {
 	    name: string;
 	    freeMib: number;

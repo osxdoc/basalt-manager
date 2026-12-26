@@ -50,6 +50,7 @@ type activeFitModel struct {
 	FileName       string
 	Arch           string
 	Alias          string
+	KV             string  // context format in the written config
 	BudgetGiB      float64 // resident-budget-gib it started with (0 = auto)
 	ObservedRAMGiB float64 // observed GiB of experts in RAM from startup log or /api/state/stream
 }
@@ -282,7 +283,8 @@ func activeFitFromConfig(selected []LocalModel, cfg map[string]interface{}) []ac
 		if !ok {
 			b, _ = toFloat(engine["resident-budget-gib"])
 		}
-		out = append(out, activeFitModel{FileName: m.FileName, Arch: m.Arch, Alias: m.Alias, BudgetGiB: b})
+		kv, _ := entries[i]["kv"].(string)
+		out = append(out, activeFitModel{FileName: m.FileName, Arch: m.Arch, Alias: m.Alias, BudgetGiB: b, KV: kv})
 	}
 	return out
 }
@@ -383,6 +385,22 @@ func (a *App) handleServerLine(cmd *exec.Cmd, line string) {
 			}
 			return
 		}
+	}
+
+	// The context does not fit in the larger KV format: start again with nvfp4.
+	if reContextRefusal.MatchString(line) {
+		a.fitMu.Lock()
+		mdl, found := pickShortModel(line, a.activeFit)
+		act := found && !a.fitHandled
+		a.fitMu.Unlock()
+		if act && a.switchToCompactKV(line, mdl) {
+			a.fitMu.Lock()
+			a.fitHandled = true
+			a.fitMu.Unlock()
+			a.emitLog(fmt.Sprintf(tr("[manager] Hardware fit: the context for %s does not fit on the card with %s. Using the compact format nvfp4 instead.", "[manager] Hardware-Anpassung: Der Kontext passt für %s mit %s nicht auf die Karte. Stattdessen wird das kompakte Format nvfp4 benutzt."), mdl.Alias, mdl.KV), "warn")
+			a.scheduleFitRestart()
+		}
+		return
 	}
 
 	// A KV floor the card cannot hold: remember the engine's limit and start without it.

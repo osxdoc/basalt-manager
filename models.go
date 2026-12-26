@@ -9,7 +9,7 @@ import (
 
 const (
 	AppTitle               = "Basalt Manager"
-	AppVersion             = "2.14.0"
+	AppVersion             = "2.15.0"
 	GitHubRepo             = "jesdga95/basalt"
 	GitHubLatestAPI        = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
 	GitHubReleasesAPI      = "https://api.github.com/repos/" + GitHubRepo + "/releases?per_page=6"
@@ -261,6 +261,8 @@ type AppState struct {
 	Measurements map[string]Measurement `json:"measurements,omitempty"`
 	// Language: "en" or "de"; empty follows Windows
 	Language string `json:"language,omitempty"`
+	// EndApps: the user's last choice per background program (exe name)
+	EndApps map[string]bool `json:"end_apps,omitempty"`
 	// ActiveConfigSHA: SHA-256 of the gui_active.json this manager wrote last.
 	// Basalt's web console can edit that file since v0.11.0.
 	ActiveConfigSHA string `json:"active_config_sha,omitempty"`
@@ -298,6 +300,8 @@ type LocalModel struct {
 	SpecDefault           int                    `json:"specDefault"`
 	Dense                 bool                   `json:"dense,omitempty"` // no routed experts: the whole model is on the card
 	DrafterTooBig         bool                   `json:"drafterTooBig,omitempty"` // the card holds a useful context only without the drafter
+	// ContextRefused: the engine refused this context in the larger KV format, although its plan allowed it
+	ContextRefused        int                    `json:"-"`
 	SupportedKV           []string               `json:"supportedKv,omitempty"`
 	DefaultKV             string                 `json:"defaultKv,omitempty"`
 	SupportsPLE           bool                   `json:"supportsPle"`
@@ -443,17 +447,23 @@ func (m *LocalModel) BestKV(requested string, preferCompact bool) string {
 }
 
 // BestKVForContext picks the KV format for a given context length. When the
-// requested KV is "auto" and the plan shows the default format cannot even
-// start at maxCtx, it switches to nvfp4 if nvfp4 can start at maxCtx.
+// requested KV is "auto" and the default format cannot start at maxCtx, by the
+// plan or by an earlier refusal, it switches to nvfp4 if that holds more. This
+// also applies when the plan sees too little room for both: the larger format
+// would be the worse choice then.
 func (m *LocalModel) BestKVForContext(requested string, preferCompact bool, maxCtx int) (kv string, autoSwitched bool) {
 	// On Muse Glimmer 1.5, nvfp4 is ~5% slower than int8 and only needed for huge context,
 	// so preferCompact (speed mode) does not force nvfp4 there unless maxCtx requires it.
 	compact := preferCompact && m.Arch != "museglimmer"
 	kv = m.BestKV(requested, compact)
 	req := strings.ToLower(strings.TrimSpace(requested))
-	if (req == "" || req == "auto") && m.PlanSummary != nil && maxCtx > 0 {
+	auto := req == "" || req == "auto"
+	if auto && kv != "nvfp4" && m.SupportsNVFP4KV && m.ContextRefused > 0 && maxCtx >= m.ContextRefused {
+		return "nvfp4", true
+	}
+	if auto && m.PlanSummary != nil && maxCtx > 0 {
 		if lc, ok := m.PlanSummary.LargestContext[kv]; ok && lc.Starts > 0 && maxCtx > lc.Starts {
-			if nv, ok := m.PlanSummary.LargestContext["nvfp4"]; ok && nv.Starts >= maxCtx {
+			if nv, ok := m.PlanSummary.LargestContext["nvfp4"]; ok && nv.Starts > lc.Starts {
 				return "nvfp4", true
 			}
 		}
@@ -700,9 +710,23 @@ type PreflightReport struct {
 	Items     []PreflightItem `json:"items"`
 }
 
+type ConfigDiffEntry struct {
+	Key           string `json:"key"`           // config key / flag name without leading dashes
+	Flag          string `json:"flag"`          // CLI flag, e.g. "--kv", "--debug"
+	Scope         string `json:"scope"`         // "model", "engine", "server", "cli"
+	BasaltDefault string `json:"basaltDefault"` // Basalt's built-in default
+	Effective     string `json:"effective"`     // Effective value passed by Manager
+	Source        string `json:"source"`        // "auto" | "learned" | "user" | "fit"
+	Reason        string `json:"reason"`        // Plain-language explanation (EN/DE via tr)
+}
+
 type ConfigPreview struct {
-	JSON    string   `json:"json"`
-	CLIArgs []string `json:"cliArgs"`
+	JSON          string            `json:"json"`
+	CLIArgs       []string          `json:"cliArgs"`
+	Executable    string            `json:"executable"`
+	StartCommand  string            `json:"startCommand"`
+	DirectCommand string            `json:"directCommand"`
+	Diff          []ConfigDiffEntry `json:"diff"`
 }
 
 type GPUInfo struct {

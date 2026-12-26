@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func deepSeekModel(dir string) LocalModel {
@@ -333,5 +334,275 @@ func TestRealBasaltConfigCheckForSpeedModes(t *testing.T) {
 				t.Errorf("basalt config check failed for %s (%s): %+v\nconfig:\n%s", tc.file, mode, cc.Errors, string(raw))
 			}
 		}
+	}
+}
+
+func TestAutoFormRespectsPinnedMediaCache(t *testing.T) {
+	qw := qwenModel(t.TempDir())
+	app, _ := fitTestApp(t, qw)
+	app.hwInfo.RAMTotalGB = 61
+	app.hwInfo.GPU.TotalMiB = 16303
+
+	// Without pin, autoForm enables mediaCache when vision is on.
+	fAuto := app.autoForm(ServerConfigForm{
+		Preset:             autoPreset,
+		SelectedModelPaths: []string{qw.Path},
+		MediaCache:         false,
+	})
+	if !fAuto.MediaCache {
+		t.Fatal("expected autoForm to enable mediaCache by default when vision is on")
+	}
+
+	// With pin, autoForm must keep mediaCache=false.
+	fPinned := app.autoForm(ServerConfigForm{
+		Preset:             autoPreset,
+		SelectedModelPaths: []string{qw.Path},
+		Pins:               []string{"mediaCache"},
+		MediaCache:         false,
+	})
+	if fPinned.MediaCache {
+		t.Fatal("expected autoForm to respect pinned mediaCache=false")
+	}
+}
+
+func TestBuildConfigDiffAndCommands(t *testing.T) {
+	// Quote paths with spaces correctly for Windows command line.
+	quoted := formatWindowsCmdLine(`C:\Program Files\Basalt\bin\basalt.exe`, []string{"serve", "--config", `C:\My Models\gui_active.json`, "--debug"})
+	wantQuoted := `"C:\Program Files\Basalt\bin\basalt.exe" serve --config "C:\My Models\gui_active.json" --debug`
+	if quoted != wantQuoted {
+		t.Fatalf("formatWindowsCmdLine got %q, want %q", quoted, wantQuoted)
+	}
+
+	dir := t.TempDir()
+	qw := qwenModel(dir)
+	ms := mistralModel(dir)
+	app, tmp := fitTestApp(t, qw, ms)
+	app.stateFile = filepath.Join(tmp, "manager_state.json")
+	app.hwInfo.RAMTotalGB = 61
+	app.hwInfo.GPU.TotalMiB = 16303
+	app.state.FitOverrides = map[string]map[string]interface{}{
+		qw.FileName: {"expert-cache": 4200},
+	}
+
+	form := ServerConfigForm{
+		Preset:             autoPreset,
+		SelectedModelPaths: []string{qw.Path},
+		KVPool:             "full",
+		Grammar:            "off",
+		Temperature:        "0.7",
+		Debug:              true,
+		LAN:                true,
+		ExtraFlags:         "--request-lines",
+	}
+
+	info := app.GetAutoInfo(form)
+	if info.Error != "" {
+		t.Fatalf("GetAutoInfo error: %s", info.Error)
+	}
+	if !strings.Contains(info.StartCommand, "serve --config") || !strings.Contains(info.StartCommand, "--debug") {
+		t.Errorf("unexpected StartCommand: %s", info.StartCommand)
+	}
+	if !strings.Contains(info.DirectCommand, "--no-grammar") || !strings.Contains(info.DirectCommand, "--temperature 0.7") {
+		t.Errorf("unexpected DirectCommand: %s", info.DirectCommand)
+	}
+
+	preview, err := app.PreviewConfig(form)
+	if err != nil {
+		t.Fatalf("PreviewConfig error: %v", err)
+	}
+	if preview.StartCommand != info.StartCommand || preview.DirectCommand != info.DirectCommand {
+		t.Errorf("PreviewConfig and GetAutoInfo commands diverge")
+	}
+
+	byKey := map[string]ConfigDiffEntry{}
+	for _, d := range preview.Diff {
+		byKey[d.Key] = d
+	}
+	if d, ok := byKey["expert-cache"]; !ok || d.Source != "learned" || d.Effective != "4200" {
+		t.Errorf("expected learned expert-cache=4200, got %+v", d)
+	}
+	if d, ok := byKey["kv"]; !ok || d.Source != "auto" || d.BasaltDefault != "fp16" || d.Effective != "int8" {
+		t.Errorf("expected auto kv fp16->int8, got %+v", d)
+	}
+	if d, ok := byKey["grammar"]; !ok || d.Source != "user" || d.Flag != "--no-grammar" {
+		t.Errorf("expected user --no-grammar, got %+v", d)
+	}
+	if d, ok := byKey["api-key"]; !ok || d.Source != "auto" {
+		t.Errorf("expected auto api-key for LAN without explicit key, got %+v", d)
+	}
+	if d, ok := byKey["fit-max-tokens"]; !ok || d.Source != "auto" {
+		t.Errorf("expected auto fit-max-tokens, got %+v", d)
+	}
+	if d, ok := byKey["debug"]; !ok || d.Source != "user" {
+		t.Errorf("expected user debug flag, got %+v", d)
+	}
+
+	// Mistral 5 Nano: kv-pool=full is dropped as a fit note, and DirectCommand must not include qwen4exp-only flags.
+	msForm := ServerConfigForm{
+		Preset:             autoPreset,
+		SelectedModelPaths: []string{ms.Path},
+		KVPool:             "full",
+		ExpertMode:         "resident",
+	}
+	msPreview, err := app.PreviewConfig(msForm)
+	if err != nil {
+		t.Fatalf("Mistral PreviewConfig error: %v", err)
+	}
+	if strings.Contains(msPreview.DirectCommand, "--resident-experts") {
+		t.Errorf("Mistral DirectCommand must not include --resident-experts: %s", msPreview.DirectCommand)
+	}
+	hasFit := false
+	for _, d := range msPreview.Diff {
+		if d.Key == "kv-pool" && d.Source == "fit" {
+			hasFit = true
+		}
+	}
+	if !hasFit {
+		t.Errorf("expected kv-pool fit note in Mistral diff, got %+v", msPreview.Diff)
+	}
+}
+
+func TestChangeImpactHintsAndDynamicTips(t *testing.T) {
+	dir := t.TempDir()
+	qw := qwenModel(dir)
+	qw.SizeGB = 34.4
+	qw.PlanSummary = &ModelPlanSummary{
+		Verdict:          "ram",
+		VRAMExperts:      6200,
+		VRAMExpertsFull:  5800,
+		TotalExperts:     10240,
+		VRAMShare:        0.60,
+		HostTotalGiB:     19.0,
+		HostAvailableGiB: 15.0, // simulate momentary RAM spike at boot
+	}
+	ms := mistralModel(dir)
+	ms.SizeGB = 59.2
+	ms.PlanSummary = &ModelPlanSummary{
+		Verdict:         "ram",
+		VRAMExperts:     2552,
+		VRAMExpertsFull: 1943,
+		TotalExperts:    14848,
+		VRAMShare:       0.17,
+		HostTotalGiB:    51.0,
+		LargestContext: map[string]ContextLimitInfo{
+			"fp8":  {Starts: 1048576},
+			"int8": {Starts: 1048576},
+		},
+	}
+	mg := LocalModel{
+		Path:        filepath.Join(dir, "Muse-Glimmer-1.5-30B-STQ-2.50bpw-Attn3.00.basalt"),
+		FileName:    "Muse-Glimmer-1.5-30B-STQ-2.50bpw-Attn3.00.basalt",
+		Arch:        "museglimmer",
+		ModelName:   "Muse-Glimmer-1.5-30B",
+		SizeGB:      13.3,
+		SpecDefault: 16,
+		SupportedKV: []string{"fp16", "fp8", "int8", "nvfp4"},
+		DefaultKV:   "fp16",
+		PlanSummary: &ModelPlanSummary{
+			Verdict: "fits",
+			LargestContext: map[string]ContextLimitInfo{
+				"int8":  {Starts: 169984},
+				"nvfp4": {Starts: 300032},
+			},
+		},
+	}
+	mg.ComputeCapabilities()
+
+	app, tmp := fitTestApp(t, qw, ms, mg)
+	app.stateFile = filepath.Join(tmp, "manager_state.json")
+	app.hwInfo.RAMTotalGB = 61.4
+	app.hwInfo.GPU.TotalMiB = 16303
+
+	// 1. Stabilized isTightRAM: Qwen4 (19 GiB host total on 61.4 GB RAM) must NOT look tight just because HostAvailableGiB dipped to 15.
+	if isTightRAM(qw, app.hwInfo) {
+		t.Error("expected isTightRAM=false for Qwen4 when physical RAMTotalGB is 61.4 GB")
+	}
+
+	// 2. Mistral switched to 4 slots -> SlotsHint mentions recommendation (1) and 804 MiB total state.
+	msInfo := app.GetAutoInfo(ServerConfigForm{
+		Preset:             autoPreset,
+		SelectedModelPaths: []string{ms.Path},
+		ModelOverrides: map[string]ModelOverride{
+			ms.FileName: {MaxContext: 262144, Slots: 4, Vision: "dynamic"},
+		},
+	})
+	if !strings.Contains(msInfo.SlotsHint, "804") || !strings.Contains(msInfo.SlotsHint, "1") {
+		t.Errorf("expected Mistral 4-slot hint with 804 MiB and recommended 1, got %q", msInfo.SlotsHint)
+	}
+	if msInfo.SlotsTip == "" || msInfo.ContextTip == "" || msInfo.VisionTip == "" || msInfo.SpeedTip == "" {
+		t.Errorf("expected dynamic tips to be populated, got slots=%q ctx=%q vis=%q spd=%q",
+			msInfo.SlotsTip, msInfo.ContextTip, msInfo.VisionTip, msInfo.SpeedTip)
+	}
+
+	// 3. Muse Glimmer 262K @ 4 slots with cached verdict="no" live plan -> PlanWarning and ContextHint set.
+	sKey := slotLimitKey{FileName: mg.FileName, Slots: 4, Vision: true, Spec: 16, GPU: "0"}
+	pKey := livePlanKey{FileName: mg.FileName, MaxContext: 262144, Slots: 4, KV: "nvfp4", Vision: true, Spec: 16, GPU: "0"}
+	app.slotLimits = map[slotLimitKey]map[string]ContextLimitInfo{
+		sKey: {
+			"int8":  {Starts: 106496},
+			"nvfp4": {Starts: 180224},
+		},
+	}
+	app.planCache = map[livePlanKey]livePlanResult{
+		pKey: {
+			Summary: &ModelPlanSummary{
+				Verdict: "no",
+				Why:     "--max-context 262144 needs 3505 MiB, 3214 MiB available",
+				LargestContext: map[string]ContextLimitInfo{
+					"int8":  {Starts: 106496},
+					"nvfp4": {Starts: 180224},
+				},
+			},
+			At: time.Now(),
+		},
+	}
+	mgInfo := app.GetAutoInfo(ServerConfigForm{
+		Preset:             autoPreset,
+		SelectedModelPaths: []string{mg.Path},
+		ModelOverrides: map[string]ModelOverride{
+			mg.FileName: {MaxContext: 262144, Slots: 4, Vision: "dynamic"},
+		},
+	})
+	if mgInfo.PlanWarning == "" {
+		t.Error("expected PlanWarning for Muse Glimmer 262K @ 4 slots with verdict=no")
+	}
+	if mgInfo.ContextHint == "" || mgInfo.SlotsHint == "" {
+		t.Errorf("expected ContextHint and SlotsHint for Muse Glimmer 262K @ 4 slots, got ctx=%q slots=%q", mgInfo.ContextHint, mgInfo.SlotsHint)
+	}
+
+	// 4. Muse Glimmer 131K @ 4 slots auto-switches KV to nvfp4 using slotLimits in both GetAutoInfo and buildConfigMap.
+	mg131Form := ServerConfigForm{
+		Preset:             autoPreset,
+		SelectedModelPaths: []string{mg.Path},
+		ModelOverrides: map[string]ModelOverride{
+			mg.FileName: {MaxContext: 131072, Slots: 4, Vision: "dynamic"},
+		},
+	}
+	mg131Info := app.GetAutoInfo(mg131Form)
+	if !strings.Contains(mg131Info.ContextHint, "nvfp4") {
+		t.Errorf("expected 131K @ 4 slots to mention nvfp4 auto-switch, got %q", mg131Info.ContextHint)
+	}
+	cfg, err := app.buildConfigMap(app.autoForm(mg131Form), filepath.Join(tmp, "configs", "mg131.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := cfg["models"].([]map[string]interface{})[0]
+	if e["kv"] != "nvfp4" {
+		t.Errorf("expected buildConfigMap to switch Muse Glimmer 131K @ 4 slots to nvfp4, got %v", e["kv"])
+	}
+
+	// 5. Qwen4: Vision turned off gives VisionHint; context lowered gives ContextHint with recommendation.
+	qwInfo := app.GetAutoInfo(ServerConfigForm{
+		Preset:             autoPreset,
+		SelectedModelPaths: []string{qw.Path},
+		ModelOverrides: map[string]ModelOverride{
+			qw.FileName: {MaxContext: 131072, Slots: 4, Vision: "off"},
+		},
+	})
+	if qwInfo.VisionHint == "" {
+		t.Error("expected VisionHint when turning vision off on Qwen4")
+	}
+	if !strings.Contains(qwInfo.ContextHint, "256K") {
+		t.Errorf("expected ContextHint mentioning recommended 256K when lowered to 128K, got %q", qwInfo.ContextHint)
 	}
 }

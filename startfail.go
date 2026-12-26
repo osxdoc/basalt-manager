@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -13,9 +14,14 @@ type StartFailure struct {
 	Detail string `json:"detail"`
 	Action string `json:"action"` // "port", "smaller" or ""
 	Port   int    `json:"port,omitempty"`
+	// ShortMiB: graphics memory that was missing, when the engine says so
+	ShortMiB int `json:"shortMib,omitempty"`
 }
 
 const serverTailLines = 80
+
+// reCardShort reads "--max-context 262144 needs 3193 MiB, 3033 MiB available".
+var reCardShort = regexp.MustCompile(`(?i)--(?:max-context|kv-pool) .*needs (\d+) MiB(?: of KV)?, (\d+) MiB available`)
 
 var reErrorPrefix = regexp.MustCompile(`(?i)^(\[[^\]]*\]\s*|basalt doctor:\s*)?(error:?\s*)?`)
 
@@ -67,6 +73,18 @@ func explainFailure(lines []string, exitCode, port int) StartFailure {
 		return StartFailure{
 			Title:  tr("The Windows page file is too small.", "Die Auslagerungsdatei von Windows ist zu klein."),
 			Detail: tr("Windows could not reserve more memory. Make the page file larger or let Windows manage its size.", "Windows konnte keinen weiteren Speicher reservieren. Vergrößere die Auslagerungsdatei oder lass Windows die Größe verwalten."),
+		}
+	}
+	if m := reCardShort.FindStringSubmatch(strings.Join(lines, "\n")); m != nil {
+		need, _ := strconv.Atoi(m[1])
+		free, _ := strconv.Atoi(m[2])
+		if need > free {
+			return StartFailure{
+				Title:    fmt.Sprintf(tr("The graphics card is %d MiB short.", "Auf der Grafikkarte fehlen %d MiB."), need-free),
+				Detail:   tr("Other programs use graphics memory too. End some of them, or start with less context.", "Auch andere Programme belegen Grafikspeicher. Beende einige davon oder starte mit weniger Kontext."),
+				Action:   "smaller",
+				ShortMiB: need - free,
+			}
 		}
 	}
 	if has("out of memory", "mib available", "does not fit", "not enough vram", "mib short") {

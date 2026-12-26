@@ -46,6 +46,10 @@ export function DownloadModel(arg1, arg2) {
   return window['go']['main']['App']['DownloadModel'](arg1, arg2);
 }
 
+export function EndBackgroundApps(arg1, arg2) {
+  return window['go']['main']['App']['EndBackgroundApps'](arg1, arg2);
+}
+
 export function FetchHFFiles(arg1) {
   return window['go']['main']['App']['FetchHFFiles'](arg1);
 }
@@ -56,6 +60,10 @@ export function FetchReleaseHistory() {
 
 export function GetAutoInfo(arg1) {
   return window['go']['main']['App']['GetAutoInfo'](arg1);
+}
+
+export function GetBackgroundApps() {
+  return window['go']['main']['App']['GetBackgroundApps']();
 }
 
 export function GetInitialBundle() {

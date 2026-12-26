@@ -4,6 +4,18 @@ All notable changes to Basalt Manager are documented in this file.
 
 ## [Unreleased]
 
+## [2.15.0] - 2026-12-26
+
+- **End background apps:** A new button above **Settings** lists programs that run beside the clock or use graphics memory, with the amount each one uses. You choose which ones end, and the manager remembers your choice. Windows, drivers, security software and Basalt are never listed. Programs with an open window are not chosen in advance.
+- **Compact context format when space is tight:** If the context does not fit on the card in `int8`, the manager now always switches to `nvfp4`. Before, it could fall back to the larger `int8` when both looked too tight. If Basalt refuses a context although its memory plan allowed it, the manager starts once more with `nvfp4`. A format you set yourself is kept.
+- **Memory plan no longer disturbed:** When the manager opened, it asked for the plan several times at once, and these requests took graphics memory from each other.
+- **Missing graphics memory is named:** If a model does not fit because of its context, the message now says how many MiB are missing and offers to end background apps.
+- **Browsable & searchable expert settings:** Category tabs (`Modified`, `Base & startup`, all 10 Basalt option sections, `All`), `--flag` and version badges, live effective auto values, pinnable `media-cache`, one-click reset of all expert options, and a direct **Expert** link on the model page.
+- **Changes & optimizations inspector:** **Details** now opens a structured diff view comparing every active setting against Basalt's defaults (`default → effective`) with source filters (`App optimization`, `Learned`, `Manual`, `Adapted`) and plain-language reasons.
+- **Visible & copyable start command line:** Live preview of the exact `basalt.exe serve --config ...` start command in Expert Settings, plus a **Start command & JSON** tab with copyable start command, expanded architecture-aware direct CLI command, and `gui_active.json` (API key masked).
+- **Live multi-slot memory check & change-impact explanations:** Changing context, parallel conversations, pictures, or speed runs a cached background `--gpu-plan` for that exact setup, applies multi-slot KV auto-switching (e.g. `nvfp4` for Muse Glimmer with 4 slots), warns before start when a combination does not fit in VRAM, and explains both why the app recommended its default and the impact of deviating from it.
+- **Clean form persistence & stabilized RAM check:** Automatic settings no longer overwrite `saved_form` as manual overrides, and `isTightRAM` compares against total system RAM capacity rather than a momentary boot-time dip.
+
 ## [2.14.0] - 2026-12-23
 
 - **Delete models:** The model page has a new **Delete model** link. After a question it deletes the model for good, with all its parts, measured speeds and learned values. A running model, or one that another program uses, is not deleted.

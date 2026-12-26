@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -499,7 +500,6 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 			mKVReq = strings.TrimSpace(ov.KV)
 		}
 		kvCompact := preferCompact || mSpeedMode == "fast" || mSpeedMode == "max"
-		kvVal, _ := m.BestKVForContext(mKVReq, kvCompact, ctxVal)
 
 		mGPU := gpuVal
 		mGPUMode := gpuMode
@@ -544,6 +544,23 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 		if hasOv && ov.IdleUnload > 0 {
 			mIdleUnload = ov.IdleUnload
 		}
+
+		mForKV := m
+		if mSlots > 1 && m.SupportsMultiSlot && m.PlanSummary != nil {
+			specForPlan := m.SpecDefault
+			if mDrafter == "off" {
+				specForPlan = 0
+			} else if mHasSpec {
+				specForPlan = mSpecVal
+			}
+			mVis := m.SupportsVision && !strings.EqualFold(mVision, "off")
+			if sLimits := a.cachedSlotLimits(m.FileName, mSlots, mVis, specForPlan, mGPU); len(sLimits) > 0 {
+				cp := *m.PlanSummary
+				cp.LargestContext = sLimits
+				mForKV.PlanSummary = &cp
+			}
+		}
+		kvVal, _ := mForKV.BestKVForContext(mKVReq, kvCompact, ctxVal)
 
 		entry := map[string]interface{}{
 			"alias":       alias,
@@ -1220,7 +1237,180 @@ func (a *App) buildServeCLIArgs(form ServerConfigForm, cfgPath string, maskSecre
 	return args, apiKey
 }
 
+func formatWindowsCmdLine(exe string, args []string) string {
+	quote := func(s string) string {
+		if s == "" {
+			return `""`
+		}
+		if !strings.ContainsAny(s, " \t\"") {
+			return s
+		}
+		var b strings.Builder
+		b.WriteByte('"')
+		bs := 0
+		for i := 0; i < len(s); i++ {
+			ch := s[i]
+			switch ch {
+			case '\\':
+				bs++
+			case '"':
+				for j := 0; j < bs*2+1; j++ {
+					b.WriteByte('\\')
+				}
+				b.WriteByte('"')
+				bs = 0
+			default:
+				for j := 0; j < bs; j++ {
+					b.WriteByte('\\')
+				}
+				bs = 0
+				b.WriteByte(ch)
+			}
+		}
+		for j := 0; j < bs*2; j++ {
+			b.WriteByte('\\')
+		}
+		b.WriteByte('"')
+		return b.String()
+	}
+	parts := make([]string, 0, len(args)+1)
+	if exe != "" {
+		parts = append(parts, quote(exe))
+	}
+	for _, a := range args {
+		parts = append(parts, quote(a))
+	}
+	return strings.Join(parts, " ")
+}
+
+func engineFlagSupportedByArch(key, arch string) bool {
+	switch key {
+	case "resident-experts", "mmap-experts", "resident-cpu-experts",
+		"vram-elastic", "vram-segment-mib", "ple-row-cache", "ple-inflight",
+		"adapt-every", "adapt-swaps", "adapt-decay", "prefill", "prefill-cpu-share",
+		"short-read", "mtp-max-t", "mtp-window", "dmtp-weights",
+		"prompt-cache-every", "peer-exclusive", "no-prompt-split", "peer-adapt-swaps",
+		"shared-expert-arena", "expert-profile-save", "expert-profile-save-every",
+		"control-vector", "control-vector-scaled", "control-vector-layer-range",
+		"cvec-mode", "cvec-dir", "decode-timing", "profile", "wait-stats",
+		"relaxed-drafting", "drafter", "kv-disk":
+		return arch == "qwen4exp"
+	case "kv-resident", "rope-scaling", "rope-scale", "rope-freq-base", "rope-freq-scale",
+		"yarn-orig-ctx", "yarn-ext-factor", "yarn-attn-factor", "yarn-beta-fast", "yarn-beta-slow":
+		return arch == "qwen4exp" || arch == "qwen35" || arch == "qwen35moe"
+	case "ple-io":
+		return arch == "qwen4exp" || arch == "deepseek41" || arch == "hy4flash"
+	case "route-prior", "route-tail-skip":
+		return arch == "qwen4exp" || arch == "deepseek41" || arch == "hy4flash" || arch == "ernie55"
+	case "no-prompt-skip":
+		return arch == "deepseek41"
+	case "draft-experts":
+		return arch == "deepseek41" || arch == "ernie55"
+	case "draft-vocab":
+		return arch == "inkling2" || arch == "mistral5" || arch == "qwen4exp"
+	case "max-running":
+		return arch != "ernie55" && arch != "glm5next"
+	case "suffix-draft":
+		return arch != "glm5next"
+	default:
+		return true
+	}
+}
+
+func formatScalarCLIValue(v interface{}) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case int:
+		return strconv.Itoa(t)
+	case int64:
+		return strconv.FormatInt(t, 10)
+	case float64:
+		return strconv.FormatFloat(t, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(t)
+	default:
+		return fmt.Sprintf("%v", t)
+	}
+}
+
+func buildDirectCLIArgs(m LocalModel, cfg map[string]interface{}, serveCLIArgs []string) []string {
+	args := []string{"serve", "--model", m.Path}
+	appendMap := func(blk map[string]interface{}, skip map[string]bool, isEngine bool) {
+		if len(blk) == 0 {
+			return
+		}
+		keys := make([]string, 0, len(blk))
+		for k := range blk {
+			if skip[k] {
+				continue
+			}
+			if isEngine && !engineFlagSupportedByArch(k, m.Arch) {
+				continue
+			}
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			v := blk[k]
+			flag := "--" + k
+			switch t := v.(type) {
+			case bool:
+				if k == "grammar" && !t {
+					args = append(args, "--no-grammar")
+				} else if t {
+					args = append(args, flag)
+				}
+			case []string:
+				for _, s := range t {
+					args = append(args, flag, s)
+				}
+			case []int:
+				if len(t) == 0 {
+					continue
+				}
+				if k == "control-vector-layer-range" {
+					args = append(args, flag)
+					for _, n := range t {
+						args = append(args, strconv.Itoa(n))
+					}
+				} else {
+					nums := make([]string, len(t))
+					for i, n := range t {
+						nums[i] = strconv.Itoa(n)
+					}
+					args = append(args, flag, strings.Join(nums, ","))
+				}
+			default:
+				args = append(args, flag, formatScalarCLIValue(v))
+			}
+		}
+	}
+
+	if srv, ok := cfg["server"].(map[string]interface{}); ok {
+		appendMap(srv, nil, false)
+	}
+	modelSkip := map[string]bool{"model": true}
+	engineSkip := map[string]bool{}
+	if models, ok := cfg["models"].([]map[string]interface{}); ok && len(models) > 0 {
+		entry := models[0]
+		appendMap(entry, modelSkip, false)
+		for k := range entry {
+			engineSkip[k] = true
+		}
+	}
+	if eng, ok := cfg["engine"].(map[string]interface{}); ok {
+		appendMap(eng, engineSkip, true)
+	}
+
+	if len(serveCLIArgs) >= 3 && serveCLIArgs[0] == "serve" && serveCLIArgs[1] == "--config" {
+		args = append(args, serveCLIArgs[3:]...)
+	}
+	return args
+}
+
 func (a *App) PreviewConfig(form ServerConfigForm) (ConfigPreview, error) {
+	rawForm := form
 	form = a.autoForm(form)
 	cfgPath := filepath.Join(a.basaltDir, "configs", "gui_active.json")
 	cfg, err := a.buildConfigMap(form, cfgPath)
@@ -1232,9 +1422,33 @@ func (a *App) PreviewConfig(form ServerConfigForm) (ConfigPreview, error) {
 		return ConfigPreview{}, err
 	}
 	cliArgs, _ := a.buildServeCLIArgs(form, cfgPath, true)
+	exe := a.basaltExe()
+	startCmd := formatWindowsCmdLine(exe, cliArgs)
+
+	selected, hw := a.selectedLocalModels(form)
+	var directCmd string
+	var diff []ConfigDiffEntry
+	if len(selected) > 0 {
+		a.mu.RLock()
+		fitCopy := make(map[string]map[string]interface{}, len(a.state.FitOverrides))
+		for k, v := range a.state.FitOverrides {
+			fitCopy[k] = v
+		}
+		probeCopy := make(map[string]map[string]interface{}, len(a.state.ProbeOverrides))
+		for k, v := range a.state.ProbeOverrides {
+			probeCopy[k] = v
+		}
+		a.mu.RUnlock()
+		directCmd = formatWindowsCmdLine(exe, buildDirectCLIArgs(selected[0], cfg, cliArgs))
+		diff = buildConfigDiff(rawForm, form, selected[0], hw, cfg, cliArgs, fitCopy, probeCopy)
+	}
 	return ConfigPreview{
-		JSON:    string(data),
-		CLIArgs: cliArgs,
+		JSON:          string(data),
+		CLIArgs:       cliArgs,
+		Executable:    exe,
+		StartCommand:  startCmd,
+		DirectCommand: directCmd,
+		Diff:          diff,
 	}, nil
 }
 
@@ -1260,7 +1474,6 @@ func (a *App) StartServer(form ServerConfigForm) (ServerTelemetry, error) {
 	if a.tuning() {
 		return a.GetServerTelemetry(), errors.New(tr("A test run is in progress.", "Gerade läuft ein Testlauf."))
 	}
-	form = a.autoForm(form)
 	port := form.Port
 	if port <= 0 {
 		port = 8080
@@ -1277,7 +1490,7 @@ func (a *App) StartServer(form ServerConfigForm) (ServerTelemetry, error) {
 	return a.startServer(form, false)
 }
 
-func (a *App) startServer(form ServerConfigForm, autoRestart bool) (ServerTelemetry, error) {
+func (a *App) startServer(rawForm ServerConfigForm, autoRestart bool) (ServerTelemetry, error) {
 	a.procMu.Lock()
 	if a.serverCmd != nil {
 		a.procMu.Unlock()
@@ -1294,7 +1507,8 @@ func (a *App) startServer(form ServerConfigForm, autoRestart bool) (ServerTeleme
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0755); err != nil {
 		return a.GetServerTelemetry(), err
 	}
-	userForm := form
+	userForm := rawForm
+	form := a.autoForm(rawForm)
 	form = a.fitFormToHardware(exe, form)
 	cfg, err := a.buildConfigMap(form, cfgPath)
 	if err != nil {
@@ -1328,10 +1542,10 @@ func (a *App) startServer(form ServerConfigForm, autoRestart bool) (ServerTeleme
 
 	args, apiKey := a.buildServeCLIArgs(form, cfgPath, false)
 	if form.LAN && strings.TrimSpace(form.APIKey) == "" && strings.TrimSpace(form.APIKeyFile) == "" && apiKey != "" {
-		form.APIKey = apiKey
+		userForm.APIKey = apiKey
 		a.emitLog(fmt.Sprintf(tr("[manager] Home network access is on. API key generated automatically (saved): %s", "[manager] LAN aktiv — automatisch generierter API-Key (gespeichert): %s"), apiKey), "warn")
 	}
-	_ = a.SaveFormState(form)
+	_ = a.SaveFormState(userForm)
 
 	port := form.Port
 	if port <= 0 {

@@ -1,7 +1,7 @@
 import "./style.css";
 import { ADVANCED_SECTIONS, DEFAULT_ADVANCED_FORM, isAdvancedFieldModified } from "./optionsSchema.js";
 import {
-  CancelDownload, CancelTune, CheckForManagerUpdates, CheckForUpdates, ChooseBasaltDir, ChooseModelsDir, DeleteModel, DownloadModel, FetchHFFiles, GetAutoInfo,
+  CancelDownload, CancelTune, CheckForManagerUpdates, CheckForUpdates, ChooseBasaltDir, ChooseModelsDir, DeleteModel, DownloadModel, EndBackgroundApps, FetchHFFiles, GetAutoInfo, GetBackgroundApps,
   GetInitialBundle, OpenBasaltBinDir, OpenExternalURL, OpenModelsDir, PreviewConfig, RefreshCatalog, ReloadLocalModels, ResetModelTuning, RunPipRequirements, CheckSetup, SaveFormState,
   SearchHFBasaltModels, SetMonitorPort, StartBasaltUpdate, StartManagerUpdate, StartServer, StartTuneMode, StopServer,
 } from "../wailsjs/go/main/App";
@@ -37,6 +37,7 @@ const state = {
   lastRead: 0, // reading, from the engine's summary of a request
   lanAddress: "", // as the engine prints it when it listens on the home network
   server: { running: false, port: 8080, healthState: "offline", loadPercent: 0, tokensPerS: 0, apiKey: "" },
+  endingApps: false,
   tune: null,
   tuneDone: "", // file name of the model whose test run just finished
   models: [],
@@ -69,6 +70,7 @@ const state = {
   modelsDir: "",
   proxyPort: 0,
   query: "",
+  expertCat: "",
   editing: "",
   form: {
     preset: "auto", pins: [], maxContext: 262144, kv: "auto", slots: 1, vision: "dynamic", ple: "auto", drafter: "auto",
@@ -97,6 +99,11 @@ const PLAIN_FIELDS = [
 ].map((f) => ({ ...f, plain: true }));
 
 const ALL_FIELDS = [...BASE_FIELDS, ...PLAIN_FIELDS, ...ADVANCED_SECTIONS.flatMap((s) => s.fields)];
+const EXPERT_CATEGORIES = [
+  { id: "base", label: tr("Base & startup", "Basis & Start"), fields: [...BASE_FIELDS, ...PLAIN_FIELDS] },
+  ...ADVANCED_SECTIONS,
+];
+const isPinnable = (f) => Boolean(f.base) || f.key === "mediaCache";
 
 // Short notes for the catalog; models without one show the fit text.
 const NOTES = {
@@ -235,6 +242,35 @@ function askKey() {
     d.onclose = () => resolve(result);
     d.showModal();
     input.select();
+  });
+}
+
+// Lets the user pick programs to end. Resolves to { end, keep }, or null when cancelled.
+function askApps(apps) {
+  const d = $("#dialog");
+  const size = (a) => [a.gpuMib ? tr(`${num(a.gpuMib)} MiB graphics memory`, `${num(a.gpuMib)} MiB Grafikspeicher`) : "", `${num(a.ramMib)} MiB RAM`].filter(Boolean).join(", ");
+  d.innerHTML = `<h2>${tr("End background apps", "Hintergrund-Apps beenden")}</h2><p>${tr("These programs run beside the clock or use graphics memory. Ended programs stay closed until you open them again or restart Windows. Save open work first.", "Diese Programme laufen neben der Uhr oder belegen Grafikspeicher. Beendete Programme bleiben zu, bis du sie wieder öffnest oder Windows neu startest. Speichere offene Arbeit vorher.")}</p>
+    <div class="apps">${apps.map((a, i) => `<label><input type="checkbox" data-i="${i}" ${a.end ? "checked" : ""}><span>${esc(a.name)}${a.note ? `<small>${esc(a.note)}</small>` : ""}</span><span class="num">${size(a)}</span></label>`).join("")}</div>
+    <p id="apps-sum" class="sum" aria-live="polite"></p>
+    <div class="actions"><button class="btn" value="no">${tr("Cancel", "Abbrechen")}</button><button class="btn primary" value="yes">${tr("End", "Beenden")}</button></div>`;
+  const chosen = (on) => apps.filter((_, i) => d.querySelector(`[data-i="${i}"]`).checked === on);
+  const update = () => {
+    const end = chosen(true);
+    const gpu = end.reduce((n, a) => n + a.gpuMib, 0);
+    $("#apps-sum").textContent = end.length ? tr(`${end.length} chosen, about ${num(gpu)} MiB of graphics memory.`, `${end.length} ausgewählt, rund ${num(gpu)} MiB Grafikspeicher.`) : tr("Nothing chosen.", "Nichts ausgewählt.");
+    d.querySelector('[value="yes"]').disabled = !end.length;
+  };
+  update();
+  return new Promise((resolve) => {
+    let result = null;
+    d.onchange = update;
+    d.onclick = (e) => {
+      const b = e.target.closest("button");
+      if (b?.value === "yes") result = { end: chosen(true), keep: chosen(false) };
+      if (b) d.close();
+    };
+    d.onclose = () => { d.onchange = null; resolve(result); };
+    d.showModal();
   });
 }
 
@@ -393,7 +429,8 @@ function metersHTML() {
 
 const footHTML = () => {
   const hasUpdate = (state.hasBasalt && state.release?.isNewer) || Boolean(state.managerRelease?.isNewer && state.managerRelease?.exeAsset);
-  return `<button data-act="view" data-arg="settings" aria-current="${state.view === "settings"}">${tr("Settings", "Einstellungen")}${hasUpdate ? `<span class="state">Update</span>` : ""}</button>`;
+  return `<button data-act="endApps" ${state.endingApps || state.tune?.active ? "disabled" : ""}${tipAttr(tr("Shows programs that run in the background or use graphics memory. You choose which ones end.", "Zeigt Programme, die im Hintergrund laufen oder Grafikspeicher belegen. Du wählst aus, welche beendet werden."))}>${state.endingApps ? tr("Ending apps …", "Apps werden beendet …") : tr("End background apps", "Hintergrund-Apps beenden")}</button>
+    <button data-act="view" data-arg="settings" aria-current="${state.view === "settings"}">${tr("Settings", "Einstellungen")}${hasUpdate ? `<span class="state">Update</span>` : ""}</button>`;
 };
 
 const segHTML = (key, options, value, disabled) => `<div class="seg">${options.map(([v, text, tip]) =>
@@ -455,6 +492,9 @@ function autoPanelHTML(m, phase, info) {
   } else if (ms) {
     text = tr("Matched to your hardware and measured on your PC.", "Passend zu deiner Hardware und auf deinem PC gemessen.");
   }
+  const planWarnHTML = !testing && info.planWarning
+    ? `<p class="warn-note plan-warn" role="alert">${esc(info.planWarning)}</p>`
+    : "";
   const warnHTML = !testing && info.warnings?.length
     ? `<p class="warn-note">${esc(info.warnings[0])}${info.warnings.length > 1 ? ` (+${info.warnings.length - 1})` : ""}</p>`
     : "";
@@ -465,14 +505,15 @@ function autoPanelHTML(m, phase, info) {
     ? tr("Stops the running benchmark and restores normal operation.", "Bricht den laufenden Benchmark ab und kehrt zum Normalbetrieb zurück.")
     : m.dense ? tr("Measures how fast the model reads and writes on this PC.", "Misst, wie schnell das Modell auf diesem PC liest und schreibt.")
     : tr("Benchmarks settings on this PC (quick: threads, CPU share & swaps; full: expert-cache, stored RAM budget, pictures on or off). Only replaces a setting if it is at least 5% faster and wins a confirmation round.", "Misst Einstellungen auf diesem PC (schnell: Threads, CPU-Anteil & Swaps; voll: expert-cache, gespeichertes RAM-Budget, mit und ohne Bilder). Ersetzt einen Wert nur bei mind. 5 % Gewinn und bestätigter Rückrunde.");
-  const detailsTip = tr("Shows the exact active engine settings, memory rules, and measured speeds for this model.", "Zeigt die aktuell aktiven Engine-Einstellungen, Speicherregeln und Messwerte für dieses Modell.");
+  const detailsTip = tr("Shows every change and optimization compared to Basalt's defaults, the start command line, and measured speeds.", "Zeigt alle Änderungen und Optimierungen gegenüber den Basalt-Standardwerten, die Start-Befehlszeile und Messwerte.");
+  const expertTip = tr("Open all Basalt expert settings, categories, and start command line.", "Alle Basalt-Experten-Einstellungen, Kategorien und die Start-Befehlszeile öffnen.");
   const profileTip = info.learnProfile
     ? tr("On: saves which experts stayed in VRAM (data/profiles/learned-*.prof) every 10 min and on exit, then starts with them next time. Great for similar recurring tasks; turn off if your topics change constantly.", "An: speichert alle 10 Min. und beim Beenden, welche Experten im VRAM lagen (data/profiles/learned-*.prof), und lädt sie beim nächsten Start. Ideal für ähnliche Themen; ausschalten bei stark wechselnden Aufgaben.")
     : tr("Off: each restart begins with Basalt's default expert profile and adapts live during your session. Turn on if you mostly work on similar topics so restarts start faster.", "Aus: Jeder Neustart beginnt mit dem Standard-Expertenprofil und passt sich live während der Sitzung an. Einschalten bei wiederkehrenden ähnlichen Themen für schnelleren Start.");
   const fixTip = tr("Removes old manual or legacy probe overrides that are throttling this model.", "Entfernt alte manuelle oder Probe-Einstellungen, die dieses Modell ausbremsen.");
-  return `<section class="panel"><h2>${esc(title)}</h2><p aria-live="polite">${esc(text)}</p>${hintHTML}${warnHTML}
+  return `<section class="panel"><h2>${esc(title)}</h2><p aria-live="polite">${esc(text)}</p>${hintHTML}${planWarnHTML}${warnHTML}
     <div class="actions"><button class="link strong" data-act="tune" ${busy ? "disabled" : ""}${tipAttr(tuneTip)}>${testing ? tr("Cancel test run", "Testlauf abbrechen") : ms ? tr("Test again", "Neu testen") : tr("Start test run", "Testlauf starten")}</button>
-    <button class="link" data-act="details"${tipAttr(detailsTip)}>Details</button>${info.canLearnProfile ? `<button class="link" data-act="toggleLearnProfile" ${busy ? "disabled" : ""}${tipAttr(profileTip)}>${info.learnProfile ? tr("Expert profile: on", "Experten-Profil: an") : tr("Expert profile: off", "Experten-Profil: aus")}</button>` : ""}${!testing && info.warnings?.length ? `<button class="link strong" data-act="fixWarnings" ${busy ? "disabled" : ""}${tipAttr(fixTip)}>${tr("Clear bottlenecks", "Bremsen entfernen")}</button>` : ""}</div></section>`;
+    <button class="link" data-act="details"${tipAttr(detailsTip)}>Details</button><button class="link" data-act="openExpert"${tipAttr(expertTip)}>${tr("Expert", "Experten")}</button>${info.canLearnProfile ? `<button class="link" data-act="toggleLearnProfile" ${busy ? "disabled" : ""}${tipAttr(profileTip)}>${info.learnProfile ? tr("Expert profile: on", "Experten-Profil: an") : tr("Expert profile: off", "Experten-Profil: aus")}</button>` : ""}${!testing && info.warnings?.length ? `<button class="link strong" data-act="fixWarnings" ${busy ? "disabled" : ""}${tipAttr(fixTip)}>${tr("Clear bottlenecks", "Bremsen entfernen")}</button>` : ""}</div></section>`;
 }
 
 const gb1 = (n) => `${n.toLocaleString(tr("en-US", "de-DE"), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} GB`;
@@ -552,7 +593,7 @@ function modelHTML() {
   const label = { running: tr("Stop", "Stoppen"), loading: tr("Cancel", "Abbrechen"), testing: tr("Cancel", "Abbrechen"), stopping: tr("Stopping", "Stoppt") }[phase] || tr("Start", "Starten");
   const f = phase === "idle" ? state.failure : null;
   const fix = !f ? "" : f.action === "port" ? `<button class="btn primary" data-act="fixPort">${tr("Start with port", "Mit Port")} ${f.port}${tr("", "starten")}</button>`
-    : f.action === "smaller" ? `<button class="btn primary" data-act="fixSmaller">${tr("Start with less memory", "Mit weniger Speicher starten")}</button>` : "";
+    : f.action === "smaller" ? `${f.shortMib ? `<button class="btn primary" data-act="endApps" ${state.endingApps ? "disabled" : ""}>${tr("End background apps", "Hintergrund-Apps beenden")}</button>` : ""}<button class="btn ${f.shortMib ? "outline" : "primary"}" data-act="fixSmaller">${tr("Start with less memory", "Mit weniger Speicher starten")}</button>` : "";
 
   return `<div class="stage"><div class="col">
     <header class="head"><h1>${esc(displayName(m))}</h1><p class="lede" aria-live="polite">${esc(statusText(m, phase, info))}</p></header>
@@ -562,13 +603,13 @@ function modelHTML() {
       ${state.lanAddress ? `<div class="row"><span>${tr("Home network", "Im Heimnetz")}</span><span class="mono">${esc(state.lanAddress)}</span><button class="btn" data-act="copyLan">${state.copied === "lan" ? tr("Copied", "Kopiert") : tr("Copy", "Kopieren")}</button></div>` : ""}</section>` : ""}
     <section class="choices" aria-label="${tr("Access", "Zugriff")}">${accessHTML(busy || phase === "stopping")}</section>
     ${info && !info.maxContext ? `<p class="lede">${esc(info.error)}</p>` : info ? `<section class="choices" aria-label="${tr("Settings for this model", "Einstellungen für dieses Modell")}">
-      ${choiceHTML("maxContext", tr("Context", "Kontext"), contextOptions(info), info.maxContext, busy, info.contextHint || "", m.dense ? tr("Maximum conversation length in tokens. The model and the context share the graphics memory.", "Maximale Gesprächslänge in Token. Modell und Kontext teilen sich den Grafikspeicher.") : tr("Maximum conversation length in tokens. Larger context needs more VRAM, leaving less room for model experts.", "Maximale Gesprächslänge in Token. Mehr Kontext braucht mehr VRAM und lässt weniger Platz für Modell-Experten."))}
-      ${info.canMultiSlot ? choiceHTML("slots", tr("Parallel conversations", "Gespräche gleichzeitig"), [...new Set([1, 2, 4, info.slots])].sort((a, b) => a - b).map((v) => [v, v]), info.slots, busy, info.slotsHint || "", tr("How many requests can run at the same time. More slots use extra VRAM and RAM.", "Wie viele Anfragen gleichzeitig laufen können. Mehr Slots belegen zusätzliches VRAM und RAM.")) : ""}
+      ${choiceHTML("maxContext", tr("Context", "Kontext"), contextOptions(info), info.maxContext, busy, info.contextHint || "", info.contextTip || (m.dense ? tr("Maximum conversation length in tokens. The model and the context share the graphics memory.", "Maximale Gesprächslänge in Token. Modell und Kontext teilen sich den Grafikspeicher.") : tr("Maximum conversation length in tokens. Larger context needs more VRAM, leaving less room for model experts.", "Maximale Gesprächslänge in Token. Mehr Kontext braucht mehr VRAM und lässt weniger Platz für Modell-Experten.")))}
+      ${info.canMultiSlot ? choiceHTML("slots", tr("Parallel conversations", "Gespräche gleichzeitig"), [...new Set([1, 2, 4, info.slots])].sort((a, b) => a - b).map((v) => [v, v]), info.slots, busy, info.slotsHint || "", info.slotsTip || tr("How many requests can run at the same time. More slots use extra VRAM and RAM.", "Wie viele Anfragen gleichzeitig laufen können. Mehr Slots belegen zusätzliches VRAM und RAM.")) : ""}
       ${info.canVision ? choiceHTML("vision", tr("Understand pictures", "Bilder verstehen"), [
           ["off", tr("Off", "Aus"), tr("Vision encoder stays unloaded to save memory.", "Bild-Encoder bleibt entladen, um Speicher zu sparen.")],
           ["dynamic", tr("On", "An"), tr("Loads the vision encoder on demand only when an image or video is sent.", "Lädt den Bild-Encoder dynamisch erst, wenn ein Bild oder Video gesendet wird.")],
-        ], info.vision ? "dynamic" : "off", busy, "", tr("Enables reading images (and video where supported) via the dynamic encoder.", "Aktiviert das Verstehen von Bildern (und ggf. Videos) über den dynamischen Encoder.")) : ""}
-      ${info.canSpeedMode ? choiceHTML("speedMode", tr("Speed", "Tempo"), speedOptions(info), info.speedMode || "balanced", busy, info.speedHint || "", tr("Chooses the trade-off between maximum quality and higher speed using model-specific options.", "Wählt die Balance zwischen maximaler Qualität und höherem Tempo über modellspezifische Optionen.")) : ""}
+        ], info.vision ? "dynamic" : "off", busy, info.visionHint || "", info.visionTip || tr("Enables reading images (and video where supported) via the dynamic encoder.", "Aktiviert das Verstehen von Bildern (und ggf. Videos) über den dynamischen Encoder.")) : ""}
+      ${info.canSpeedMode ? choiceHTML("speedMode", tr("Speed", "Tempo"), speedOptions(info), info.speedMode || "balanced", busy, info.speedHint || "", info.speedTip || tr("Chooses the trade-off between maximum quality and higher speed using model-specific options.", "Wählt die Balance zwischen maximaler Qualität und höherem Tempo über modellspezifische Optionen.")) : ""}
       ${phase === "running" && state.dirty ? `<div class="restart"><span>${tr("Takes effect after a restart.", "Gilt erst nach einem Neustart.")}</span><button class="btn primary" data-act="restart">${tr("Restart", "Neu starten")}</button></div>` : ""}
     </section>${autoPanelHTML(m, phase, info)}` : ""}
   </div>
@@ -697,19 +738,31 @@ function managerUpdateRow() {
 }
 
 function fieldIsSet(f) {
-  if (f.base) return (state.form.pins || []).includes(f.key);
+  if (isPinnable(f)) return (state.form.pins || []).includes(f.key);
   if (f.plain) return String(state.form[f.key] ?? "") !== String(f.def);
   return isAdvancedFieldModified(f, state.form[f.key]);
 }
+function fieldAutoEffective(f) {
+  const diff = state.auto[state.selected]?.diff;
+  if (!diff?.length || !f.flag) return "";
+  const hit = diff.find((d) => d.flag === f.flag || (f.flag === "--grammar" && d.flag === "--no-grammar"));
+  return hit ? hit.effective : "";
+}
 function fieldValue(f) {
-  if (!fieldIsSet(f)) return tr("automatic", "automatisch");
+  if (!fieldIsSet(f)) {
+    const autoVal = fieldAutoEffective(f);
+    return autoVal ? `${tr("automatic", "automatisch")} (${autoVal})` : tr("automatic", "automatisch");
+  }
   if (f.secret) return tr("set", "gesetzt");
   const v = state.form[f.key];
   return f.type === "checkbox" ? (v ? tr("on", "an") : tr("off", "aus")) : String(v);
 }
 
 function editorHTML(f) {
-  const v = fieldIsSet(f) ? state.form[f.key] : f.base ? "" : state.form[f.key];
+  let v = fieldIsSet(f) ? state.form[f.key] : f.base ? "" : state.form[f.key];
+  if (!fieldIsSet(f) && f.key === "mediaCache") {
+    v = Boolean(state.auto[state.selected]?.vision);
+  }
   const id = `edit-${f.key}`;
   let input;
   if (f.type === "select") input = `<select id="${id}" class="field">${f.options.map(([o, l]) => `<option value="${esc(o)}" ${String(v ?? "") === String(o) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
@@ -719,13 +772,66 @@ function editorHTML(f) {
     <div class="actions">${input}<button class="btn primary" data-act="apply" data-arg="${f.key}">${tr("Apply", "Übernehmen")}</button><button class="btn" data-act="edit" data-arg="">${tr("Cancel", "Abbrechen")}</button></div></div>`;
 }
 
+function activeExpertCat() {
+  if (state.expertCat) return state.expertCat;
+  return ALL_FIELDS.some(fieldIsSet) ? "modified" : "base";
+}
+
+function expertCatsHTML() {
+  const q = state.query.trim();
+  const active = q ? "" : activeExpertCat();
+  const modTotal = ALL_FIELDS.filter(fieldIsSet).length;
+  const pill = (id, label, count = 0) =>
+    `<button class="cat-pill" data-act="expertCat" data-arg="${esc(id)}" aria-pressed="${active === id}">${esc(label)}${count > 0 ? `<span class="cat-count">${count}</span>` : ""}</button>`;
+  const cats = EXPERT_CATEGORIES.map((c) => {
+    const cnt = c.fields.filter(fieldIsSet).length;
+    return pill(c.id, c.label, cnt);
+  }).join("");
+  return `${pill("modified", tr("Modified", "Geändert"), modTotal)}${cats}${pill("all", tr("All", "Alle"), 0)}`;
+}
+
 function optionsHTML() {
   const q = state.query.trim().toLowerCase();
-  const list = ALL_FIELDS.filter((f) => f.key === state.editing || (q ? `${f.label} ${f.flag} ${f.key}`.toLowerCase().includes(q) : fieldIsSet(f)));
-  if (!list.length) return `<p class="muted">${q ? tr("No option with this name.", "Keine Option mit diesem Namen.") : tr("You have not set anything yourself. Everything is automatic.", "Du hast nichts selbst gesetzt. Alles läuft automatisch.")}</p>`;
-  return `<ul class="options">${list.map((f) => `<li><div class="option"><span class="name">${tipLabel(f.label, [f.hint, f.flag].filter(Boolean).join(" · "))}</span><span class="value">${esc(fieldValue(f))}</span>
+  const cat = activeExpertCat();
+  let list;
+  if (q) {
+    list = ALL_FIELDS.filter((f) => f.key === state.editing || `${f.label} ${f.flag} ${f.key} ${f.hint || ""}`.toLowerCase().includes(q));
+  } else if (cat === "modified") {
+    list = ALL_FIELDS.filter((f) => f.key === state.editing || fieldIsSet(f));
+  } else if (cat === "all") {
+    list = ALL_FIELDS;
+  } else {
+    const found = EXPERT_CATEGORIES.find((c) => c.id === cat);
+    list = found ? found.fields : [];
+  }
+  if (!list.length) {
+    return `<p class="muted">${q
+      ? tr("No option with this name.", "Keine Option mit diesem Namen.")
+      : tr("No expert options changed yet. Pick a category above or search for an option.", "Noch keine Experten-Optionen geändert. Wähle oben eine Kategorie oder suche nach einer Option.")}</p>`;
+  }
+  return `<ul class="options">${list.map((f) => {
+    const isSet = fieldIsSet(f);
+    const meta = [
+      f.flag ? `<span class="mono">${esc(f.flag)}</span>` : "",
+      f.badge ? `<span class="opt-badge">${esc(f.badge)}</span>` : "",
+    ].filter(Boolean).join(" ");
+    return `<li><div class="option"><div class="name"><div>${tipLabel(f.label, [f.hint, f.flag].filter(Boolean).join(" · "))}</div>${meta ? `<div class="option-meta">${meta}</div>` : ""}</div><span class="value${isSet ? " set" : ""}">${esc(fieldValue(f))}</span>
     <button class="link" data-act="edit" data-arg="${f.key}">${tr("Change", "Ändern")}</button>
-    <button class="link" data-act="reset" data-arg="${f.key}" ${fieldIsSet(f) ? "" : "disabled"}>${tr("Reset", "Zurücksetzen")}</button></div>${state.editing === f.key ? editorHTML(f) : ""}</li>`).join("")}</ul>`;
+    <button class="link" data-act="reset" data-arg="${f.key}" ${isSet ? "" : "disabled"}>${tr("Reset", "Zurücksetzen")}</button></div>${state.editing === f.key ? editorHTML(f) : ""}</li>`;
+  }).join("")}</ul>`;
+}
+
+function expertFooterHTML() {
+  const m = modelAt(state.selected);
+  const info = m ? state.auto[m.path] : null;
+  const cmdBox = m && info?.startCommand ? `<div class="cmd-box"><div class="cmd-head"><span>${tr("Start command", "Start-Befehl")} (${esc(displayName(m))})</span><button class="btn" data-act="copyStartCmd">${state.copied === "startCmd" ? tr("Copied", "Kopiert") : tr("Copy", "Kopieren")}</button></div><pre class="cmd-pre">${esc(info.startCommand)}</pre></div>` : "";
+  const anySet = ALL_FIELDS.some(fieldIsSet);
+  const disabled = !m ? "disabled" : "";
+  return `${cmdBox}<div class="actions expert-actions">
+    <button class="link strong" data-act="openInspector" data-arg="diff" ${disabled}${tipAttr(tr("Shows every optimization and change compared to Basalt's defaults.", "Zeigt jede Optimierung und Änderung gegenüber den Basalt-Standardwerten."))}>${tr("Changes & optimizations", "Abweichungen & Optimierungen")}</button>
+    <button class="link strong" data-act="openInspector" data-arg="cmd" ${disabled}${tipAttr(tr("Shows the start command line, expanded direct CLI command, and gui_active.json.", "Zeigt die Start-Befehlszeile, den vollständigen direkten CLI-Befehl und gui_active.json."))}>${tr("Start command & config", "Start-Befehl & Konfiguration")}</button>
+    ${anySet ? `<button class="link" data-act="resetAllExpert">${tr("Reset all expert options", "Alle Experten-Optionen zurücksetzen")}</button>` : ""}
+  </div>`;
 }
 
 // The search field is static so typing never loses its place; #options redraws.
@@ -740,9 +846,8 @@ function settingsHTML() {
     ${managerUpdateRow()}</div></div>`;
 }
 
-const EXPERT_SHELL = `<section class="expert page"><h2>${tr("For experts", "Für Experten")}</h2><label for="opt-search" class="muted">${tr("Search for any Basalt option to change it. Without a search you only see what you set yourself. Changes apply to all models from the next start.", "Jede Basalt-Option per Suche ändern. Ohne Suche siehst du nur, was du selbst gesetzt hast. Änderungen gelten für alle Modelle ab dem nächsten Start.")}</label>
-  <input id="opt-search" class="field" type="text" placeholder="${tr("Search options, for example temperature", "Option suchen, zum Beispiel Temperature")}" autocomplete="off"><div id="options"></div>
-  <button class="link strong" style="align-self:flex-start" data-act="preview"${tipAttr(tr("Shows the complete JSON configuration passed to basalt.exe serve.", "Zeigt die fertige JSON-Konfiguration, die an basalt.exe serve übergeben wird."))}>${tr("Show finished configuration", "Fertige Konfiguration anzeigen")}</button></section>`;
+const EXPERT_SHELL = `<section class="expert page"><h2>${tr("For experts", "Für Experten")}</h2><label for="opt-search" class="muted">${tr("Browse by category or search any Basalt option. Changes apply to all models from the next start.", "Nach Kategorie blättern oder jede Basalt-Option per Suche ändern. Änderungen gelten für alle Modelle ab dem nächsten Start.")}</label>
+  <input id="opt-search" class="field" type="text" placeholder="${tr("Search options, for example temperature", "Option suchen, zum Beispiel Temperature")}" autocomplete="off"><div id="expert-cats" class="cat-bar"></div><div id="options"></div><div id="expert-footer"></div></section>`;
 
 // ------------------------------------------------------------------ Rendering
 const drawn = new Map();
@@ -790,7 +895,11 @@ function render() {
   const shown = state.view === "model" && state.hasBasalt && !setupOpen() && modelAt(state.selected);
   if (shown) { setField(fieldState(shown)); paintField(); }
   $("#expert").hidden = state.view !== "settings";
-  if (state.view === "settings" && !document.activeElement?.id?.startsWith("edit-")) draw("#options", optionsHTML());
+  if (state.view === "settings") {
+    draw("#expert-cats", expertCatsHTML());
+    if (!document.activeElement?.id?.startsWith("edit-")) draw("#options", optionsHTML());
+    draw("#expert-footer", expertFooterHTML());
+  }
   const log = state.logOpen && state.view !== "live"; // the log takes the page's place, so the page never grows
   $("#log").hidden = !log;
   $("#view").hidden = log;
@@ -992,25 +1101,68 @@ const actions = {
     }
   },
   async details() {
-    const m = modelAt(state.selected);
-    const info = state.auto[state.selected];
-    const lines = [
-      ...(info.warnings || []).map((w) => tr(`Warning: ${w}`, `Hinweis: ${w}`)),
-      ...info.items,
-      ...(info.measurement?.variants || []).map((v) => variantText(v, m?.dense)),
-    ];
-    const res = await ask({
-      title: tr("How this model is set up", "So ist das Modell eingestellt"),
-      list: lines,
-      ok: tr("Close", "Schließen"),
-      alt: info.hasLearned ? tr("Reset learned values", "Gelernte Werte zurücksetzen") : "",
-      cancel: "",
+    await openInspector("diff");
+  },
+  openInspector(tab) {
+    openInspector(tab || "diff");
+  },
+  openExpert() {
+    state.view = "settings";
+    state.logOpen = false;
+    state.editing = "";
+    render();
+    requestAnimationFrame(() => $("#expert")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  },
+  expertCat(catId) {
+    state.query = "";
+    const inp = $("#opt-search");
+    if (inp) inp.value = "";
+    state.expertCat = catId;
+    state.editing = "";
+    render();
+  },
+  copyStartCmd() {
+    const cmd = state.auto[state.selected]?.startCommand || "";
+    if (cmd) copy("startCmd", cmd);
+  },
+  async resetAllExpert() {
+    const yes = await ask({
+      title: tr("Reset all expert options?", "Alle Experten-Optionen zurücksetzen?"),
+      text: tr("All custom expert options, pinned base settings, extra CLI flags and debug mode will return to automatic. Network access and API key stay unchanged.", "Alle eigenen Experten-Optionen, festgelegten Basiswerte, Extra-CLI-Flags und der Debug-Modus werden auf automatisch zurückgesetzt. Netzwerkzugriff und API-Schlüssel bleiben erhalten."),
+      ok: tr("Reset all", "Alle zurücksetzen"),
     });
-    if (res === "alt" && m) {
-      await ResetModelTuning(m.fileName);
-      if (state.server.running) state.dirty = true;
-      await refreshAuto(m.path);
-      toast(tr("Learned values reset.", "Gelernte Werte zurückgesetzt."));
+    if (!yes) return;
+    state.form.pins = [];
+    for (const sec of ADVANCED_SECTIONS) {
+      for (const f of sec.fields) {
+        state.form[f.key] = DEFAULT_ADVANCED_FORM[f.key];
+      }
+    }
+    state.form.extraFlags = "";
+    state.form.debug = false;
+    state.expertCat = "";
+    await settingChanged("expert");
+    toast(tr("All expert options reset to automatic.", "Alle Experten-Optionen auf automatisch zurückgesetzt."));
+  },
+  async endApps() {
+    if (state.endingApps) return;
+    state.endingApps = true;
+    try {
+      const apps = await GetBackgroundApps();
+      if (!apps.length) return toast(tr("No background apps found that could be ended.", "Keine Hintergrund-Apps gefunden, die sich beenden lassen."));
+      const pick = await askApps(apps);
+      if (!pick) return;
+      render();
+      const r = await EndBackgroundApps(pick.end.map((a) => a.id), pick.keep.map((a) => a.id));
+      const freed = tr(`${num(r.gpuFreedMib)} MiB of graphics memory and ${gbExact(r.ramFreedGb)} GB of RAM are free again.`, `${num(r.gpuFreedMib)} MiB Grafikspeicher und ${gbExact(r.ramFreedGb)} GB Arbeitsspeicher sind wieder frei.`);
+      if (r.failed.length) await ask({ title: tr("Some programs are still running", "Einige Programme laufen noch"), text: r.ended.length ? freed : "", list: r.failed, cancel: "" });
+      else toast(freed);
+      if (state.failure?.shortMib && r.gpuFreedMib >= state.failure.shortMib) state.failure = null;
+    } catch (err) {
+      toast(String(err));
+    } finally {
+      state.endingApps = false;
+      render();
     }
   },
   async deleteModel() {
@@ -1214,26 +1366,154 @@ const actions = {
     if (f.type === "checkbox") v = v === "1";
     else if ((f.base || f.plain) && f.type === "number") v = Math.max(0, parseInt(v, 10) || 0);
     state.form[key] = v;
-    if (f.base) state.form.pins = [...new Set([...(state.form.pins || []), key])];
+    if (isPinnable(f)) state.form.pins = [...new Set([...(state.form.pins || []), key])];
     await settingChanged(key);
   },
   async reset(key) {
     const f = ALL_FIELDS.find((x) => x.key === key);
-    if (f.base) state.form.pins = (state.form.pins || []).filter((p) => p !== key);
-    else state.form[key] = f.plain ? f.def : DEFAULT_ADVANCED_FORM[key];
+    if (isPinnable(f)) {
+      state.form.pins = (state.form.pins || []).filter((p) => p !== key);
+      if (f.key === "mediaCache") state.form.mediaCache = false;
+    } else {
+      state.form[key] = f.plain ? f.def : DEFAULT_ADVANCED_FORM[key];
+    }
     await settingChanged(key);
   },
   async preview() {
-    if (!state.selected) return;
-    try {
-      const form = formFor(state.selected);
-      const p = await PreviewConfig(form);
-      await ask({ title: tr(`Configuration for ${displayName(modelAt(state.selected))}`, `Konfiguration für ${displayName(modelAt(state.selected))}`), pre: p.json, ok: tr("Close", "Schließen"), cancel: "" });
-    } catch (err) {
-      toast(String(err));
-    }
+    await openInspector("cmd");
   },
 };
+
+function srcLabel(src) {
+  return {
+    auto: tr("App optimization", "App-Optimierung"),
+    learned: tr("Learned", "Gelernt"),
+    user: tr("Manual", "Manuell"),
+    fit: tr("Adapted", "Anpassung"),
+  }[src] || src;
+}
+
+function scopeLabel(scope) {
+  return {
+    model: tr("model", "Modell"),
+    engine: "engine",
+    server: "server",
+    cli: "CLI",
+  }[scope] || scope;
+}
+
+async function openInspector(initialTab = "diff") {
+  const m = modelAt(state.selected);
+  if (!m) return;
+  let p;
+  try {
+    p = await PreviewConfig(formFor(state.selected));
+  } catch (err) {
+    toast(String(err));
+    return;
+  }
+  const info = state.auto[state.selected] || {};
+  const diff = p.diff || [];
+  let tab = initialTab;
+  let filter = "all";
+  let copiedKey = "";
+  const d = $("#dialog");
+  d.classList.add("wide");
+
+  const copyInline = async (key, text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      copiedKey = key;
+      paint();
+      setTimeout(() => { if (copiedKey === key && d.open) { copiedKey = ""; paint(); } }, 1600);
+    } catch (err) {
+      toast(tr(`Copying did not work: ${err}`, `Kopieren hat nicht geklappt: ${err}`));
+    }
+  };
+
+  const paint = () => {
+    const counts = { all: diff.length, auto: 0, learned: 0, user: 0, fit: 0 };
+    for (const item of diff) {
+      if (counts[item.source] !== undefined) counts[item.source]++;
+    }
+    const visible = filter === "all" ? diff : diff.filter((x) => x.source === filter);
+    const filterPill = (id, label) =>
+      `<button class="cat-pill" data-insp-filter="${id}" aria-pressed="${filter === id}">${esc(label)}<span class="cat-count">${counts[id]}</span></button>`;
+    const diffHTML = `
+      <div class="cat-bar diff-filters">
+        ${filterPill("all", tr("All", "Alle"))}
+        ${filterPill("auto", tr("App optimization", "App-Optimierung"))}
+        ${filterPill("learned", tr("Learned", "Gelernt"))}
+        ${filterPill("user", tr("Manual", "Manuell"))}
+        ${counts.fit > 0 ? filterPill("fit", tr("Adapted", "Anpassung")) : ""}
+      </div>
+      <div class="diff-list">
+        ${visible.length ? visible.map((x) => `<div class="diff-row">
+          <div class="diff-top"><span class="mono">${esc(x.flag)}</span><span class="diff-scope">${esc(scopeLabel(x.scope))}</span><span class="badge-src src-${esc(x.source)}">${esc(srcLabel(x.source))}</span></div>
+          <div class="diff-vals"><span class="def">${esc(x.basaltDefault)}</span><span class="arrow">→</span><span class="eff">${esc(x.effective)}</span></div>
+          ${x.reason ? `<div class="diff-reason">${esc(x.reason)}</div>` : ""}
+        </div>`).join("") : `<p class="muted">${tr("No entries in this filter.", "Keine Einträge in diesem Filter.")}</p>`}
+        ${info.planWarning || info.warnings?.length ? `<div class="diff-extra"><h3>${tr("Warnings", "Hinweise")}</h3><ul>${info.planWarning ? `<li><strong>${esc(info.planWarning)}</strong></li>` : ""}${(info.warnings || []).map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}
+        ${info.measurement?.variants?.length ? `<div class="diff-extra"><h3>${tr("Last test run", "Letzter Testlauf")}</h3><ul>${info.measurement.variants.map((v) => `<li>${esc(variantText(v, m.dense))}</li>`).join("")}</ul></div>` : ""}
+      </div>`;
+
+    const copyBtn = (key) => `<button class="btn" data-insp-copy="${key}">${copiedKey === key ? tr("Copied", "Kopiert") : tr("Copy", "Kopieren")}</button>`;
+    const maskedNote = p.directCommand?.includes("***")
+      ? `<p class="muted cmd-note">${tr("The API key is masked as *** for security.", "Der API-Schlüssel ist aus Sicherheitsgründen als *** maskiert.")}</p>`
+      : "";
+    const cmdHTML = `<div class="diff-list cmd-sections">
+      <div class="cmd-box"><div class="cmd-head"><span>${tr("Start command line (as launched by the app)", "Start-Befehlszeile (wie die App startet)")}</span>${copyBtn("start")}</div><pre class="cmd-pre">${esc(p.startCommand || "")}</pre></div>
+      <div class="cmd-box"><div class="cmd-head"><span>${tr("Direct CLI command (all options expanded)", "Direkter CLI-Befehl (alle Optionen ausgeschrieben)")}</span>${copyBtn("direct")}</div><pre class="cmd-pre">${esc(p.directCommand || "")}</pre>${maskedNote}</div>
+      <div class="cmd-box"><div class="cmd-head"><span>${tr("Configuration (gui_active.json)", "Konfiguration (gui_active.json)")}</span>${copyBtn("json")}</div><pre class="cmd-pre">${esc(p.json || "")}</pre></div>
+    </div>`;
+
+    d.innerHTML = `<div class="insp-head"><h2>${esc(displayName(m))}</h2>
+      <div class="seg">
+        <button data-insp-tab="diff" aria-pressed="${tab === "diff"}">${tr("Changes & optimizations", "Änderungen & Optimierungen")} (${diff.length})</button>
+        <button data-insp-tab="cmd" aria-pressed="${tab === "cmd"}">${tr("Start command & JSON", "Start-Befehl & JSON")}</button>
+      </div></div>
+      ${tab === "diff" ? diffHTML : cmdHTML}
+      <div class="actions">
+        <button class="btn" value="expert" style="margin-right:auto">${tr("Expert settings", "Experten-Einstellungen")}</button>
+        ${info.hasLearned ? `<button class="btn outline" value="resetLearned">${tr("Reset learned values", "Gelernte Werte zurücksetzen")}</button>` : ""}
+        <button class="btn primary" value="close">${tr("Close", "Schließen")}</button>
+      </div>`;
+  };
+
+  paint();
+  const res = await new Promise((resolve) => {
+    d.onclick = (e) => {
+      const tabBtn = e.target.closest("[data-insp-tab]");
+      if (tabBtn) { tab = tabBtn.dataset.inspTab; paint(); return; }
+      const filtBtn = e.target.closest("[data-insp-filter]");
+      if (filtBtn) { filter = filtBtn.dataset.inspFilter; paint(); return; }
+      const cpBtn = e.target.closest("[data-insp-copy]");
+      if (cpBtn) {
+        const k = cpBtn.dataset.inspCopy;
+        copyInline(k, k === "start" ? p.startCommand : k === "direct" ? p.directCommand : p.json);
+        return;
+      }
+      const b = e.target.closest("button[value]");
+      if (b) d.close(b.value);
+    };
+    d.onclose = () => {
+      d.classList.remove("wide");
+      d.onclick = null;
+      resolve(d.returnValue);
+    };
+    d.returnValue = "";
+    d.showModal();
+  });
+
+  if (res === "expert") {
+    actions.openExpert();
+  } else if (res === "resetLearned") {
+    await ResetModelTuning(m.fileName);
+    if (state.server.running) state.dirty = true;
+    await refreshAuto(m.path);
+    toast(tr("Learned values reset.", "Gelernte Werte zurückgesetzt."));
+  }
+}
 
 function parseHFRepoInput(raw) {
   const s = String(raw || "").trim();
@@ -1376,6 +1656,7 @@ function subscribe() {
     render();
   });
   EventsOn("version:updated", (v) => { state.version = v; refreshAuto(); });
+  EventsOn("auto:plan", (path) => { if (path === state.selected) refreshAuto(path); });
   EventsOn("models:updated", setModels);
   EventsOn("catalog:updated", (c) => { state.catalog = c || []; render(); });
   EventsOn("release:updated", (r) => { state.release = r; render(); });

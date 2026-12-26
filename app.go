@@ -181,6 +181,8 @@ type App struct {
 	state            AppState
 	installedVersion string
 	localModels      []LocalModel
+	scanMu           sync.Mutex // one scan at a time: the engine's memory plans take graphics memory from each other
+	lastScan         string     // what the last scan saw (scanSignature)
 	hwInfo               HardwareInfo
 	latestRelease        *ReleaseInfo
 	latestManagerRelease *ManagerReleaseInfo
@@ -224,6 +226,119 @@ type App struct {
 	tuneMu     sync.Mutex
 	tuneCancel context.CancelFunc
 	tuneDone   chan struct{}
+
+	planMu      sync.Mutex
+	planCache   map[livePlanKey]livePlanResult
+	planPending map[livePlanKey]bool
+	slotLimits  map[slotLimitKey]map[string]ContextLimitInfo
+}
+
+type livePlanKey struct {
+	FileName   string
+	MaxContext int
+	Slots      int
+	KV         string
+	Vision     bool
+	Spec       int
+	GPU        string
+}
+
+type slotLimitKey struct {
+	FileName string
+	Slots    int
+	Vision   bool
+	Spec     int
+	GPU      string
+}
+
+type livePlanResult struct {
+	Summary *ModelPlanSummary
+	At      time.Time
+}
+
+func (a *App) cachedSlotLimits(fileName string, slots int, vision bool, spec int, gpu string) map[string]ContextLimitInfo {
+	if strings.TrimSpace(gpu) == "" {
+		gpu = "0"
+	}
+	sKey := slotLimitKey{FileName: fileName, Slots: slots, Vision: vision, Spec: spec, GPU: gpu}
+	a.planMu.Lock()
+	defer a.planMu.Unlock()
+	if a.slotLimits == nil {
+		return nil
+	}
+	return a.slotLimits[sKey]
+}
+
+func (a *App) lookupOrScheduleLivePlan(m LocalModel, maxCtx, slots int, kv string, vision bool, spec int, gpu string) (summary *ModelPlanSummary, limits map[string]ContextLimitInfo, pending bool) {
+	if strings.TrimSpace(gpu) == "" {
+		gpu = "0"
+	}
+	if slots < 1 {
+		slots = 1
+	}
+	key := livePlanKey{FileName: m.FileName, MaxContext: maxCtx, Slots: slots, KV: kv, Vision: vision, Spec: spec, GPU: gpu}
+	sKey := slotLimitKey{FileName: m.FileName, Slots: slots, Vision: vision, Spec: spec, GPU: gpu}
+	exe := a.basaltExe()
+
+	a.planMu.Lock()
+	if a.planCache == nil {
+		a.planCache = map[livePlanKey]livePlanResult{}
+	}
+	if a.planPending == nil {
+		a.planPending = map[livePlanKey]bool{}
+	}
+	if a.slotLimits == nil {
+		a.slotLimits = map[slotLimitKey]map[string]ContextLimitInfo{}
+	}
+	sLimits := a.slotLimits[sKey]
+	if res, ok := a.planCache[key]; ok && time.Since(res.At) < 3*time.Minute {
+		a.planMu.Unlock()
+		return res.Summary, sLimits, false
+	}
+	canRun := a.ctx != nil && !a.tuning() && fileExists(exe) && fileExists(m.Path)
+	if !canRun {
+		a.planMu.Unlock()
+		return nil, sLimits, false
+	}
+	if a.planPending[key] {
+		a.planMu.Unlock()
+		return nil, sLimits, true
+	}
+	a.planPending[key] = true
+	a.planMu.Unlock()
+
+	go func() {
+		a.scanMu.Lock()
+		defer a.scanMu.Unlock()
+
+		args := []string{"--max-context", strconv.Itoa(maxCtx), "--kv", kv}
+		if slots > 1 && m.SupportsMultiSlot {
+			args = append(args, "--max-running", strconv.Itoa(slots))
+		}
+		if vision && m.SupportsVision {
+			args = append(args, "--vision")
+		}
+		if spec == 0 {
+			args = append(args, "--spec", "0")
+		}
+		reclaim := queryBasaltReclaimMiB()
+		plan := modelPlan(exe, m.Path, reclaim, args...)
+		_, _, sum := parsePlanKVAndMemory(plan)
+
+		a.planMu.Lock()
+		delete(a.planPending, key)
+		if sum != nil {
+			a.planCache[key] = livePlanResult{Summary: sum, At: time.Now()}
+			if len(sum.LargestContext) > 0 {
+				a.slotLimits[sKey] = sum.LargestContext
+			}
+		}
+		a.planMu.Unlock()
+
+		a.emitEvent("auto:plan", m.Path)
+	}()
+
+	return nil, sLimits, true
 }
 
 func NewApp() *App {
@@ -301,6 +416,7 @@ func (a *App) saveState() {
 		SavedForm:      a.state.SavedForm,
 		Measurements:   a.state.Measurements,
 		Language:       a.state.Language,
+		EndApps:        a.state.EndApps,
 
 		ActiveConfigSHA: a.state.ActiveConfigSHA,
 	}
@@ -508,7 +624,43 @@ func (a *App) RefreshVersion() string {
 	return ver
 }
 
+// scanSignature names everything a scan depends on except free memory.
+func scanSignature(exe, modelsDir string) string {
+	var b strings.Builder
+	b.WriteString(exe + "|" + modelsDir)
+	if st, err := os.Stat(exe); err == nil {
+		fmt.Fprintf(&b, "|%d %d", st.Size(), st.ModTime().UnixNano())
+	}
+	entries, _ := os.ReadDir(modelsDir)
+	for _, e := range entries {
+		if st, err := e.Info(); err == nil {
+			fmt.Fprintf(&b, "|%s %d %d", e.Name(), st.Size(), st.ModTime().UnixNano())
+		}
+	}
+	return b.String()
+}
+
+// ScanLocalModels reads the models folder and asks the engine for each model's
+// plan. A caller that had to wait for a running scan takes over its result when
+// nothing changed; the manager asks several times while it opens.
 func (a *App) ScanLocalModels() []LocalModel {
+	waited := !a.scanMu.TryLock()
+	if waited {
+		a.scanMu.Lock()
+	}
+	defer a.scanMu.Unlock()
+	a.mu.RLock()
+	sig := scanSignature(filepath.Join(a.basaltDir, "bin", "basalt.exe"), a.modelsDir)
+	last := a.localModels
+	a.mu.RUnlock()
+	if waited && last != nil && sig == a.lastScan {
+		return append([]LocalModel{}, last...)
+	}
+	a.lastScan = sig
+	return a.scanLocalModels()
+}
+
+func (a *App) scanLocalModels() []LocalModel {
 	a.mu.RLock()
 	modelsDir := a.modelsDir
 	exe := filepath.Join(a.basaltDir, "bin", "basalt.exe")
@@ -610,6 +762,12 @@ func (a *App) ScanLocalModels() []LocalModel {
 	a.mu.Lock()
 	a.localModels = found
 	a.mu.Unlock()
+
+	a.planMu.Lock()
+	a.planCache = map[livePlanKey]livePlanResult{}
+	a.planPending = map[livePlanKey]bool{}
+	a.slotLimits = map[slotLimitKey]map[string]ContextLimitInfo{}
+	a.planMu.Unlock()
 
 	return found
 }
