@@ -9,7 +9,7 @@ import (
 
 const (
 	AppTitle               = "Basalt Manager"
-	AppVersion             = "2.15.0"
+	AppVersion             = "2.15.1"
 	GitHubRepo             = "jesdga95/basalt"
 	GitHubLatestAPI        = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
 	GitHubReleasesAPI      = "https://api.github.com/repos/" + GitHubRepo + "/releases?per_page=6"
@@ -261,7 +261,7 @@ type AppState struct {
 	Measurements map[string]Measurement `json:"measurements,omitempty"`
 	// Language: "en" or "de"; empty follows Windows
 	Language string `json:"language,omitempty"`
-	// EndApps: the user's last choice per background program (exe name)
+	// EndApps: the user's last choice per background program (full lower-case path)
 	EndApps map[string]bool `json:"end_apps,omitempty"`
 	// ActiveConfigSHA: SHA-256 of the gui_active.json this manager wrote last.
 	// Basalt's web console can edit that file since v0.11.0.

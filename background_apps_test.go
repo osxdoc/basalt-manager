@@ -78,9 +78,60 @@ func TestEndChoicesAreKeptButNotForOpenWindows(t *testing.T) {
 		{ID: `c:\a\msiafterburner.exe`, Note: keepAppReason("msiafterburner.exe")},
 		{ID: `c:\a\editor.exe`, Note: "A window is open"},
 	}
-	applyEndChoices(apps, map[string]bool{"signal.exe": false, "msiafterburner.exe": true, "editor.exe": true})
+	applyEndChoices(apps, map[string]bool{
+		`c:\a\signal.exe`:         false,
+		`c:\a\msiafterburner.exe`: true,
+		`c:\a\editor.exe`:         true,
+	})
 	if apps[0].End || !apps[1].End || apps[2].End {
 		t.Fatalf("%+v", apps)
+	}
+}
+
+func TestEndChoicesDistinguishSameExeInDifferentDirs(t *testing.T) {
+	choices := recordEndChoices(nil, []string{`d:\tools\beta\app.exe`}, []string{`c:\tools\alpha\app.exe`})
+	if v, ok := choices[`c:\tools\alpha\app.exe`]; !ok || v {
+		t.Fatalf("alpha choice missing or wrong: %+v", choices)
+	}
+	if v, ok := choices[`d:\tools\beta\app.exe`]; !ok || !v {
+		t.Fatalf("beta choice missing or wrong: %+v", choices)
+	}
+	if _, ok := choices["app.exe"]; ok {
+		t.Fatalf("expected full path keys, found exe name key: %+v", choices)
+	}
+
+	apps := []BackgroundApp{
+		{ID: `c:\tools\alpha\app.exe`, End: true},
+		{ID: `d:\tools\beta\app.exe`, End: true},
+		{ID: `e:\tools\gamma\app.exe`, End: true},
+	}
+	applyEndChoices(apps, choices)
+	if apps[0].End || !apps[1].End || !apps[2].End {
+		t.Fatalf("same exe names affected each other: %+v", apps)
+	}
+
+	keepApps := []BackgroundApp{
+		{ID: `c:\a\claude.exe`, Note: keepAppReason("claude.exe")},
+		{ID: `d:\b\claude.exe`, Note: keepAppReason("claude.exe")},
+	}
+	applyEndChoices(keepApps, recordEndChoices(nil, []string{`c:\a\claude.exe`}, nil))
+	if !keepApps[0].End || keepApps[1].End {
+		t.Fatalf("keepAppReason exe choices collided across dirs: %+v", keepApps)
+	}
+}
+
+func TestLoadStateDropsLegacyExeNameEndApps(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manager_state.json")
+	data := []byte(`{"end_apps": {"signal.exe": false, "c:\\a\\signal.exe": true}}`)
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	st := (&App{stateFile: path}).loadState()
+	if _, ok := st.EndApps["signal.exe"]; ok {
+		t.Fatalf("legacy exe-name key was kept: %+v", st.EndApps)
+	}
+	if v, ok := st.EndApps[`c:\a\signal.exe`]; !ok || !v {
+		t.Fatalf("full-path key was not preserved: %+v", st.EndApps)
 	}
 }
 

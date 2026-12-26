@@ -481,11 +481,28 @@ func (a *App) GetBackgroundApps() []BackgroundApp {
 
 func applyEndChoices(apps []BackgroundApp, choices map[string]bool) {
 	for i := range apps {
-		exe := filepath.Base(apps[i].ID)
-		if v, ok := choices[exe]; ok && (apps[i].End || apps[i].Note == keepAppReason(exe)) {
+		if v, ok := choices[apps[i].ID]; ok && (apps[i].End || apps[i].Note == keepAppReason(filepath.Base(apps[i].ID))) {
 			apps[i].End = v
 		}
 	}
+}
+
+func recordEndChoices(prev map[string]bool, end, keep []string) map[string]bool {
+	choices := make(map[string]bool, len(prev)+len(end)+len(keep))
+	for k, v := range prev {
+		choices[k] = v
+	}
+	for _, id := range keep {
+		if id != "" {
+			choices[id] = false
+		}
+	}
+	for _, id := range end {
+		if id != "" {
+			choices[id] = true
+		}
+	}
+	return choices
 }
 
 // EndBackgroundApps ends the chosen programs and remembers the choice. Each is
@@ -496,20 +513,12 @@ func (a *App) EndBackgroundApps(end, keep []string) (EndAppsResult, error) {
 	if a.tuning() {
 		return res, errors.New(tr("A test run is in progress. Cancel it first.", "Es läuft gerade ein Testlauf. Brich ihn zuerst ab."))
 	}
-	want := map[string]bool{}
-	a.mu.Lock()
-	choices := make(map[string]bool, len(a.state.EndApps)+len(end)+len(keep)) // saveState may read the old map
-	for k, v := range a.state.EndApps {
-		choices[k] = v
-	}
-	for _, id := range keep {
-		choices[filepath.Base(id)] = false
-	}
+	want := make(map[string]bool, len(end))
 	for _, id := range end {
-		choices[filepath.Base(id)] = true
 		want[id] = true
 	}
-	a.state.EndApps = choices
+	a.mu.Lock()
+	a.state.EndApps = recordEndChoices(a.state.EndApps, end, keep) // saveState may read the old map
 	a.mu.Unlock()
 	a.saveState()
 

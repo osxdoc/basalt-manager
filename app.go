@@ -403,6 +403,15 @@ func (a *App) loadState() AppState {
 			delete(st.FitOverrides, k)
 		}
 	}
+	// Older builds keyed end_apps by exe name instead of full program path; drop those
+	for k := range st.EndApps {
+		if !strings.ContainsAny(k, `\/`) {
+			delete(st.EndApps, k)
+		}
+	}
+	if len(st.EndApps) == 0 {
+		st.EndApps = nil
+	}
 	return st
 }
 

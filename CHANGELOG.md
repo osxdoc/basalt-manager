@@ -4,6 +4,10 @@ All notable changes to Basalt Manager are documented in this file.
 
 ## [Unreleased]
 
+## [2.15.1] - 2026-12-26
+
+- **End background apps:** Remembered end/keep choices are now stored per full program path instead of exe file name, so two programs with the same exe name in different folders no longer overwrite each other's preselection. Legacy exe-name entries from v2.15.0 are cleaned up on load.
+
 ## [2.15.0] - 2026-12-26
 
 - **End background apps:** A new button above **Settings** lists programs that run beside the clock or use graphics memory, with the amount each one uses. You choose which ones end, and the manager remembers your choice. Windows, drivers, security software and Basalt are never listed. Programs with an open window are not chosen in advance.
