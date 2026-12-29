@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Basalt Manager: a Windows desktop GUI (Go + Wails v2, vanilla JS/Vite frontend) that configures, starts, monitors and updates the **Basalt** inference engine (`..\bin\basalt.exe`). The manager does not run models itself. It turns a form into a Basalt serve config (JSON, config version 2) and CLI args, launches `basalt.exe serve`, streams its log and polls its telemetry. UI text and log messages exist in English and German.
 
-For development this repository sits in a subfolder of a Basalt install, so the parent folder (`..`) holds `bin\`, `models\`, `configs\`, `docs\` and `tools\`. The manager was last checked against Basalt v0.11.0. The authority on which flags, config keys and values each model accepts is `..\docs\` (`configuration\index.md`, `running.md`, `models\<arch>.md`, `changelog\<version>.md`). Check the docs before you add or change a setting. Basalt refuses unknown or unsupported values and exits with code 78.
+For development this repository sits in a subfolder of a Basalt install, so the parent folder (`..`) holds `bin\`, `models\`, `configs\`, `docs\` and `tools\`. The manager was last checked against Basalt v0.12.0. The authority on which flags, config keys and values each model accepts is `..\docs\` (`configuration\index.md`, `running.md`, `models\<arch>.md`, `changelog\<version>.md`). Check the docs before you add or change a setting. Basalt refuses unknown or unsupported values and exits with code 78.
 
 ## Commands
 

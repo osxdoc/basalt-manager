@@ -9,7 +9,7 @@ import (
 
 const (
 	AppTitle               = "Basalt Manager"
-	AppVersion             = "2.15.1"
+	AppVersion             = "2.16.0"
 	GitHubRepo             = "jesdga95/basalt"
 	GitHubLatestAPI        = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
 	GitHubReleasesAPI      = "https://api.github.com/repos/" + GitHubRepo + "/releases?per_page=6"
@@ -34,9 +34,9 @@ var archKVOptions = map[string][]string{
 	"qwen35":      {"int8", "fp16", "nvfp4", "k8v5"},
 	"qwen35moe":   {"int8", "fp16", "nvfp4", "k8v5"},
 	"inkling2":    {"int8", "fp8", "fp16", "nvfp4"},
-	"gemma4":      {"fp8", "fp16"},
+	"gemma4":      {"fp8", "fp16", "nvfp4"},
 	"deepseek41":  {"fp8", "fp16"},
-	"hy4flash":    {"fp8", "fp16", "f32"},
+	"hy4flash":    {"fp8", "fp16", "int8", "nvfp4", "f32"},
 	"ernie55":     {"fp8", "fp16"},
 	"glm5next":    {"fp16"},
 	"mistral5":    {"fp8", "int8"},
@@ -76,7 +76,14 @@ var communityCatalogEntries = []CatalogEntryRaw{
 		MaxGPUs:      1,
 		ExpertsInRAM: true,
 		Pack:         "https://huggingface.co/florian862-art/Qwen4-35B-A3B-STQ-Basalt",
-		Guide:        "qwen4-35b-a3b.md",
+		Packs: []string{
+			"Qwen4-35B-A3B-STQ-2.000bpw-6GB-8GB.basalt",
+			"Qwen4-35B-A3B-STQ-2.500bpw-8GB.basalt",
+			"Qwen4-35B-A3B-STQ-2.750bpw-12GB.basalt",
+			"Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt",
+			"Qwen4-35B-A3B-STQ-4.000bpw-24GB.basalt",
+		},
+		Guide: "qwen4-35b-a3b.md",
 	},
 	{
 		ID:           "Qwen4-35B-A3B-Unbound",
@@ -87,7 +94,13 @@ var communityCatalogEntries = []CatalogEntryRaw{
 		MaxGPUs:      1,
 		ExpertsInRAM: true,
 		Pack:         "https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-Basalt",
-		Guide:        "qwen4-35b-a3b.md",
+		Packs: []string{
+			"Qwen4-35B-A3B-Unbound-NVFP4.basalt",
+			"Qwen4-35B-A3B-Unbound-NVFP4-PLE-Q8_0.basalt",
+			"Qwen4-35B-A3B-Unbound-MXFP8.basalt",
+			"Qwen4-35B-A3B-Unbound-MXFP8-PLE-Q8_0.basalt",
+		},
+		Guide: "qwen4-35b-a3b.md",
 	},
 	{
 		ID:           "Qwen4-35B-A3B-Abliterated",
@@ -98,7 +111,11 @@ var communityCatalogEntries = []CatalogEntryRaw{
 		MaxGPUs:      1,
 		ExpertsInRAM: true,
 		Pack:         "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-Basalt",
-		Guide:        "qwen4-35b-a3b.md",
+		Packs: []string{
+			"Qwen4-35B-A3B-abliterated-NVFP4.basalt",
+			"Qwen4-35B-A3B-abliterated-MXFP8.basalt",
+		},
+		Guide: "qwen4-35b-a3b.md",
 	},
 	{
 		ID:           "DeepSeek-V4.1-Flash-1214",
@@ -109,7 +126,12 @@ var communityCatalogEntries = []CatalogEntryRaw{
 		MaxGPUs:      5,
 		ExpertsInRAM: true,
 		Pack:         "https://huggingface.co/jesdga/DeepSeek-V4.1-Flash-1214-Basalt",
-		Guide:        "deepseek41.md",
+		Packs: []string{
+			"DeepSeek-V4.1-Flash-1214-UD-IQ1_M.basalt",
+			"DeepSeek-V4.1-Flash-1214-01.basalt",
+			"DeepSeek-V4.1-Flash-1214-02.basalt",
+		},
+		Guide: "deepseek41.md",
 	},
 	{
 		ID:           "DeepSeek-V4.1-Flash-1017-STQ",
@@ -120,7 +142,28 @@ var communityCatalogEntries = []CatalogEntryRaw{
 		MaxGPUs:      5,
 		ExpertsInRAM: true,
 		Pack:         "https://huggingface.co/florian862-art/DeepSeek-V4.1-Flash-1017-STQ-Basalt",
-		Guide:        "deepseek41.md",
+		Packs: []string{
+			"DeepSeek-V4.1-Flash-1017-STQ-1.75bpw-Q8Trunk.basalt",
+			"DeepSeek-V4.1-Flash-1017-STQ-2.750bpw.basalt",
+			"DeepSeek-V4.1-Flash-1017-STQ-FullLoopCoda.basalt",
+		},
+		Guide: "deepseek41.md",
+	},
+	{
+		ID:           "Hy4.1-flash-STQ",
+		Name:         "Hy4.1-flash STQ-Trellis (Community)",
+		Type:         "moe",
+		MaxContext:   1048576,
+		Input:        []string{"text", "image"},
+		MaxGPUs:      4,
+		ExpertsInRAM: true,
+		Pack:         "https://huggingface.co/florian862-art/Hy4.1-flash-STQ-Basalt",
+		Packs: []string{
+			"Hy4.1-Flash-STQ-3.000bpw-exp.basalt",
+			"Hy4.1-Flash-STQ-3.500bpw-exp.basalt",
+			"Hy4.1-Flash-STQ-4.000bpw-exp.basalt",
+		},
+		Guide: "hy41-flash.md",
 	},
 	{
 		ID:           "Muse-Glimmer-1.5-30B-STQ",
@@ -131,7 +174,13 @@ var communityCatalogEntries = []CatalogEntryRaw{
 		MaxGPUs:      8,
 		ExpertsInRAM: false,
 		Pack:         "https://huggingface.co/florian862-art/Muse-Glimmer-1.5-30B-STQ-Basalt",
-		Guide:        "museglimmer.md",
+		Packs: []string{
+			"Muse-Glimmer-1.5-30B-STQ-2.00bpw-Attn2.50.basalt",
+			"Muse-Glimmer-1.5-30B-STQ-2.50bpw-Attn3.00.basalt",
+			"Muse-Glimmer-1.5-30B-STQ-3.00bpw-Attn3.50.basalt",
+			"Muse-Glimmer-1.5-30B-STQ-3.50bpw-Attn4.00.basalt",
+		},
+		Guide: "museglimmer.md",
 	},
 }
 
@@ -194,12 +243,22 @@ var catalogHints = map[string]CatalogHint{
 	"Qwen3.6-35B-A3B": {
 		SizeGB: 22.6, MinVRAMGB: 24, RecRAMGB: 32,
 		DefaultFile: "Qwen3.6-35B-A3B-NVFP4.basalt",
-		Note:        "GPU only (no RAM expert tier in Basalt) -> needs >= 24 GB VRAM. On 16 GB, use Qwen4-35B-A3B instead.",
+		Note:        "Deprecated in Basalt v0.12.0 and no longer included in prebuilt releases (build from source with -DBASALT_MODELS=qwen35moe). Use Qwen4-35B-A3B instead.",
 	},
 	"Gemma-4-31B": {
 		SizeGB: 26.1, MinVRAMGB: 32, RecRAMGB: 32,
 		DefaultFile: "Gemma-4-31B-it-NVFP4-F8.basalt",
 		Note:        "Dense, GPU only (20.6 GiB weights + KV) -> needs >= 32 GB VRAM.",
+	},
+	"Hy4.1-flash": {
+		SizeGB: 158.8, MinVRAMGB: 16, RecRAMGB: 96,
+		DefaultFile: "Hy4.1-flash-NVFP4.basalt",
+		Note:        "New in Basalt v0.12.0: Tencent's Hy4.1-flash with DFly2.1 drafter, vision and 1M context. NVFP4 loads ~85.4 GiB + 59 GiB Engram (direct from SSD by default). Smaller community STQ-Trellis packs (3.000–4.000 bpw) are also available.",
+	},
+	"Hy4.1-flash-STQ": {
+		SizeGB: 131.3, MinVRAMGB: 16, RecRAMGB: 96,
+		DefaultFile: "Hy4.1-Flash-STQ-3.000bpw-exp.basalt",
+		Note:        "Officially documented STQ-Trellis v8 packs by florian862-art (3.000/3.500/4.000 bpw, 60.9–78.2 GiB active + 59 GiB Engram on SSD with --ple-io direct). Runs on 1 GPU, 2-GPU split, or multi-GPU peer.",
 	},
 	"Hy4-flash": {
 		SizeGB: 158.7, MinVRAMGB: 16, RecRAMGB: 96,
@@ -247,6 +306,9 @@ var packSizesGB = map[string]float64{
 	"Qwen4-35B-A3B-STQ-2.500bpw-8GB.basalt":            26.5,
 	"Muse-Glimmer-1.5-30B-STQ-2.00bpw-Attn2.50.basalt": 11.7,
 	"Muse-Glimmer-1.5-30B-STQ-3.50bpw-Attn4.00.basalt": 16.5,
+	"Hy4.1-Flash-STQ-3.000bpw-exp.basalt":              131.3,
+	"Hy4.1-Flash-STQ-3.500bpw-exp.basalt":              140.6,
+	"Hy4.1-Flash-STQ-4.000bpw-exp.basalt":              149.9,
 }
 
 // AppState matches the existing manager_state.json format for 100% compatibility.
@@ -310,6 +372,7 @@ type LocalModel struct {
 	SupportsMultiSlot     bool                   `json:"supportsMultiSlot"`
 	SupportsNVFP4KV       bool                   `json:"supportsNvfp4Kv"`
 	SupportsAdaptive      bool                   `json:"supportsAdaptive"`
+	SupportsProfileSave   bool                   `json:"supportsProfileSave"`
 	SupportsRelaxedDraft  bool                   `json:"supportsRelaxedDraft"`
 	SupportsLossyRouting  bool                   `json:"supportsLossyRouting"`
 	MaxContextCap         int                    `json:"maxContextCap"`
@@ -370,6 +433,7 @@ func (m *LocalModel) ComputeCapabilities() {
 
 	m.SupportsMultiSlot = m.Arch != "ernie55" && m.Arch != "glm5next"
 	m.SupportsAdaptive = m.Arch == "qwen4exp"
+	m.SupportsProfileSave = m.Arch == "qwen4exp" || m.Arch == "deepseek41"
 	m.Dense = m.PlanSummary != nil && m.PlanSummary.TotalExperts == 0
 	m.SupportsRelaxedDraft = m.Arch == "qwen4exp"
 	m.SupportsLossyRouting = m.Arch == "qwen4exp" || m.Arch == "deepseek41" || m.Arch == "hy4flash" || m.Arch == "ernie55"
@@ -429,6 +493,15 @@ func (m *LocalModel) BestKV(requested string, preferCompact bool) string {
 	}
 	if m.Arch == "mistral5" {
 		for _, pref := range []string{"fp8", "int8"} {
+			for _, v := range valid {
+				if v == pref {
+					return pref
+				}
+			}
+		}
+	}
+	if m.Arch == "hy4flash" {
+		for _, pref := range []string{"fp8", "fp16", "int8", "nvfp4"} {
 			for _, v := range valid {
 				if v == pref {
 					return pref
@@ -509,6 +582,7 @@ type ServerConfigForm struct {
 
 	// Reasoning, Thinking & Script Guard (v0.7.0 - v0.9.0)
 	ReasoningEffort       string `json:"reasoningEffort,omitempty"`
+	Terse                 bool   `json:"terse,omitempty"`
 	ReasoningBudgetTokens string `json:"reasoningBudgetTokens,omitempty"`
 	ReasoningWrapUp       string `json:"reasoningWrapUp,omitempty"`
 	ThinkingLoopTokens    string `json:"thinkingLoopTokens,omitempty"`
@@ -602,6 +676,7 @@ type ServerConfigForm struct {
 	PromptCache            string `json:"promptCache,omitempty"`
 	CheckpointPoolMiB      string `json:"checkpointPoolMib,omitempty"`
 	PromptCacheEvery       string `json:"promptCacheEvery,omitempty"`
+	LateEditCheckpoint     bool   `json:"lateEditCheckpoint,omitempty"`
 	PromptCacheRoot        string `json:"promptCacheRoot,omitempty"`
 	TurnToken              string `json:"turnToken,omitempty"`
 	TailRoleToken          string `json:"tailRoleToken,omitempty"`
@@ -632,6 +707,7 @@ type ServerConfigForm struct {
 	MinFreeVRAMMiB  string `json:"minFreeVramMib,omitempty"`
 	StallSeconds    string `json:"stallSeconds,omitempty"`
 	RequestLines    bool   `json:"requestLines,omitempty"`
+	LogColors       string `json:"logColors,omitempty"`
 	IdleSleep       string `json:"idleSleep,omitempty"`
 	ModelCacheMiB   string `json:"modelCacheMib,omitempty"`
 	TotalsFile      string `json:"totalsFile,omitempty"`
@@ -641,13 +717,13 @@ type ServerConfigForm struct {
 	CostCacheWrite  string `json:"costCacheWrite,omitempty"`
 	CostCacheHit    string `json:"costCacheHit,omitempty"`
 
-	// Control Vectors & Diagnose / Flight Recorder
-	ControlVector           string `json:"controlVector,omitempty"`
-	ControlVectorScaled     string `json:"controlVectorScaled,omitempty"`
-	ControlVectorLayerRange string `json:"controlVectorLayerRange,omitempty"`
-	CvecMode                string `json:"cvecMode,omitempty"`
-	CvecDir                 string `json:"cvecDir,omitempty"`
-	GapWarnings             string `json:"gapWarnings,omitempty"`
+	// Adapters (LoRA & control vectors, v0.12.0) & Diagnose / Flight Recorder
+	Adapter           string `json:"adapter,omitempty"`
+	AdapterScale      string `json:"adapterScale,omitempty"`
+	AdapterLayers     string `json:"adapterLayers,omitempty"`
+	AdapterMode       string `json:"adapterMode,omitempty"`
+	AdapterDecodeOnly bool   `json:"adapterDecodeOnly,omitempty"`
+	GapWarnings       string `json:"gapWarnings,omitempty"`
 	TraceRing               string `json:"traceRing,omitempty"`
 	TraceDir                string `json:"traceDir,omitempty"`
 	TraceGapMs              string `json:"traceGapMs,omitempty"`
@@ -688,6 +764,7 @@ type BenchOptions struct {
 	Seed          string `json:"seed"`          // --seed N
 	Community     bool   `json:"community"`     // --community
 	Submitter     string `json:"submitter"`     // --submitter NAME
+	Notes         string `json:"notes,omitempty"` // --notes TEXT (v0.12.0)
 	CommunityDir  string `json:"communityDir"`  // --community-dir DIR
 }
 
@@ -780,7 +857,9 @@ type CatalogEntryRaw struct {
 	MaxGPUs      int      `json:"maxGpus"`
 	ExpertsInRAM bool     `json:"expertsInRam"`
 	Pack         string   `json:"pack"`
+	Packs        []string `json:"packs,omitempty"`
 	Guide        string   `json:"guide"`
+	Successor    string   `json:"successor,omitempty"`
 }
 
 type CatalogItem struct {
@@ -793,11 +872,13 @@ type CatalogItem struct {
 	MaxGPUs      int      `json:"maxGpus"`
 	ExpertsInRAM bool     `json:"expertsInRam"`
 	Pack         string   `json:"pack"`
+	Packs        []string `json:"packs,omitempty"`
 	RepoID       string   `json:"repoId"`
 	Guide        string   `json:"guide"`
 	SizeGB       float64  `json:"sizeGb"`
 	SizeLabel    string   `json:"sizeLabel"`
 	DefaultFile  string   `json:"defaultFile"`
+	VersionCount int      `json:"versionCount"`
 	Note         string   `json:"note"`
 	FitText      string   `json:"fitText"`
 	FitLevel     string   `json:"fitLevel"` // ideal, tight, hard, no
@@ -812,11 +893,15 @@ type CatalogRefreshResult struct {
 }
 
 type HFFile struct {
-	Path      string `json:"path"`
-	FileName  string `json:"fileName"`
-	SizeBytes int64  `json:"sizeBytes"`
-	SizeLabel string `json:"sizeLabel"`
-	Installed bool   `json:"installed"`
+	Path           string `json:"path"`
+	FileName       string `json:"fileName"`
+	SizeBytes      int64  `json:"sizeBytes"`
+	SizeLabel      string `json:"sizeLabel"`
+	PartNum        int    `json:"partNum,omitempty"`
+	PartsCount     int    `json:"partsCount,omitempty"`
+	GroupSizeBytes int64  `json:"groupSizeBytes,omitempty"`
+	GroupSizeLabel string `json:"groupSizeLabel,omitempty"`
+	Installed      bool   `json:"installed"`
 }
 
 type HFRepoSummary struct {
@@ -827,7 +912,21 @@ type HFRepoSummary struct {
 	Likes        int    `json:"likes"`
 	LastModified string `json:"lastModified"`
 	BasaltCount  int    `json:"basaltCount"`
+	VersionCount int    `json:"versionCount"`
+	MinSizeBytes int64  `json:"minSizeBytes,omitempty"`
+	MaxSizeBytes int64  `json:"maxSizeBytes,omitempty"`
+	SizeLabel    string `json:"sizeLabel,omitempty"`
 	URL          string `json:"url"`
+}
+
+type HFRepoSizeUpdate struct {
+	RepoID       string   `json:"repoId"`
+	BasaltCount  int      `json:"basaltCount"`
+	VersionCount int      `json:"versionCount"`
+	MinSizeBytes int64    `json:"minSizeBytes"`
+	MaxSizeBytes int64    `json:"maxSizeBytes"`
+	SizeLabel    string   `json:"sizeLabel"`
+	Files        []HFFile `json:"files,omitempty"`
 }
 
 type DownloadProgress struct {

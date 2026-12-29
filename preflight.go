@@ -175,9 +175,12 @@ func (a *App) runModelMemoryDryRun(exe string, m LocalModel, form ServerConfigFo
 	if hasOv && strings.TrimSpace(ov.Vision) != "" {
 		visionReq = ov.Vision
 	}
-	if v, _ := visionFor(m, visionReq); v == "dynamic" && !oneSlotOnly {
+	if v, _ := visionFor(m, visionReq); v == "dynamic" {
 		// Bare engine switch plans the dynamic image encoder's buffers/headroom.
 		args = append(args, "--vision")
+	}
+	if kvResVal, ok, _ := kvResidentFor(m, form); ok {
+		args = append(args, "--kv-resident", fmt.Sprintf("%v", kvResVal))
 	}
 	drafterReq := form.Drafter
 	if hasOv && strings.TrimSpace(ov.Drafter) != "" {
@@ -189,7 +192,9 @@ func (a *App) runModelMemoryDryRun(exe string, m LocalModel, form ServerConfigFo
 		if (drafterReq == "dflash2" || drafterReq == "mtp") && m.SupportsDrafterChoice {
 			args = append(args, "--drafter", drafterReq)
 		} else if drafterReq == "dmtp" && m.Arch == "qwen4exp" {
-			args = append(args, "--drafter", "dmtp")
+			if d, _ := drafterFor(m, form, "dmtp"); d != "" {
+				args = append(args, "--drafter", d)
+			}
 		}
 		specStr := form.Spec
 		if hasOv && strings.TrimSpace(ov.Spec) != "" {
@@ -386,13 +391,13 @@ func (a *App) RunPreflightCheck(form ServerConfigForm) PreflightReport {
 		}
 	}
 
-	// 5. FFmpeg check (needed for Video input on Qwen4 / Flash-Next / 27B)
+	// 5. FFmpeg check (needed for Video input on Qwen4 / Flash-Next / 27B / Muse Glimmer)
 	if ff, err := exec.LookPath("ffmpeg.exe"); err == nil {
 		add("ok", tr("FFmpeg available (video)", "FFmpeg verfügbar (Video)"), ff)
 	} else if ff, err := exec.LookPath("ffmpeg"); err == nil {
 		add("ok", tr("FFmpeg available (video)", "FFmpeg verfügbar (Video)"), ff)
 	} else {
-		add("warn", tr("FFmpeg not found", "FFmpeg nicht gefunden"), tr("Not needed for text and images; video input (Qwen4/Flash-Next/27B) needs FFmpeg 6–9 in PATH.", "Für Text & Bilder nicht nötig; Video-Eingaben (Qwen4/Flash-Next/27B) benötigen FFmpeg 6–9 im PATH."))
+		add("warn", tr("FFmpeg not found", "FFmpeg nicht gefunden"), tr("Not needed for text and images; video input (Qwen4/Flash-Next/27B/Muse Glimmer) needs FFmpeg 6–9 in PATH.", "Für Text & Bilder nicht nötig; Video-Eingaben (Qwen4/Flash-Next/27B/Muse Glimmer) benötigen FFmpeg 6–9 im PATH."))
 	}
 
 	// 6. Native --gpu-plan dry-run memory check (Basalt v0.8.0) with fallback estimate
@@ -409,6 +414,9 @@ func (a *App) RunPreflightCheck(form ServerConfigForm) PreflightReport {
 
 	// Model fit: settings the selected models refuse are dropped or adapted in the config
 	for _, m := range selectedModels {
+		if m.Arch == "qwen35moe" {
+			add("warn", tr("Qwen3.6-35B-A3B is deprecated", "Qwen3.6-35B-A3B ist veraltet"), tr("Basalt v0.12.0 removed Qwen3.6-35B-A3B from prebuilt releases. Use Qwen4-35B-A3B, or build from source with -DBASALT_MODELS=qwen35moe.", "Basalt v0.12.0 hat Qwen3.6-35B-A3B aus den vorgefertigten Releases entfernt. Nutze Qwen4-35B-A3B oder baue aus dem Quellcode mit -DBASALT_MODELS=qwen35moe."))
+		}
 		for _, fn := range modelFitNotes(m, form) {
 			add("warn", fmt.Sprintf(tr("%s: %s adjusted", "%s: %s angepasst"), m.Alias, fn.Setting), fn.Detail)
 		}

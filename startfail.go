@@ -75,6 +75,12 @@ func explainFailure(lines []string, exitCode, port int) StartFailure {
 			Detail: tr("Windows could not reserve more memory. Make the page file larger or let Windows manage its size.", "Windows konnte keinen weiteren Speicher reservieren. Vergrößere die Auslagerungsdatei oder lass Windows die Größe verwalten."),
 		}
 	}
+	if has("qwen35moe") && has("not built", "unsupported", "unknown") {
+		return StartFailure{
+			Title:  tr("Qwen3.6-35B-A3B is not in this Basalt build.", "Qwen3.6-35B-A3B ist in diesem Basalt-Build nicht enthalten."),
+			Detail: tr("Basalt v0.12.0 removed Qwen3.6-35B-A3B from prebuilt archives. Use Qwen4-35B-A3B, or build from source with -DBASALT_MODELS=qwen35moe.", "Basalt v0.12.0 hat Qwen3.6-35B-A3B aus den vorgefertigten Releases entfernt. Nutze Qwen4-35B-A3B oder baue aus dem Quellcode mit -DBASALT_MODELS=qwen35moe."),
+		}
+	}
 	if m := reCardShort.FindStringSubmatch(strings.Join(lines, "\n")); m != nil {
 		need, _ := strconv.Atoi(m[1])
 		free, _ := strconv.Atoi(m[2])

@@ -305,6 +305,9 @@ func (a *App) LoadConfigProfile(path string) (ServerConfigForm, error) {
 		form.Debug = jsonToBool(srv["debug"])
 		form.OpenBrowser = jsonToBool(srv["open"])
 		form.RequestLines = jsonToBool(srv["request-lines"])
+		if v, ok := srv["log-colors"]; ok {
+			form.LogColors = jsonToString(v)
+		}
 		form.ForceCallOnReopen = jsonToBool(srv["force-call-on-reopen"])
 		form.ImageRemoteOnly = jsonToBool(srv["image-remote-only"])
 		if v, ok := srv["health-loading"]; ok {
@@ -448,6 +451,9 @@ func (a *App) LoadConfigProfile(path string) (ServerConfigForm, error) {
 		if v, ok := eng["prompt-cache-every"]; ok {
 			form.PromptCacheEvery = jsonToString(v)
 		}
+		if jsonToBool(eng["late-edit-checkpoint"]) {
+			form.LateEditCheckpoint = true
+		}
 		if v, ok := eng["prompt-cache-root"]; ok {
 			form.PromptCacheRoot = jsonToString(v)
 		}
@@ -473,6 +479,9 @@ func (a *App) LoadConfigProfile(path string) (ServerConfigForm, error) {
 		}
 		if v, ok := eng["reasoning-effort"]; ok {
 			form.ReasoningEffort = jsonToString(v)
+		}
+		if jsonToBool(eng["terse"]) {
+			form.Terse = true
 		}
 		if v, ok := eng["reasoning-budget-tokens"]; ok {
 			form.ReasoningBudgetTokens = jsonToString(v)
@@ -658,20 +667,15 @@ func (a *App) LoadConfigProfile(path string) (ServerConfigForm, error) {
 		if v, ok := eng["stall-seconds"]; ok {
 			form.StallSeconds = jsonToString(v)
 		}
-		if v, ok := eng["control-vector"]; ok {
-			form.ControlVector = jsonToString(v)
+		// Migrate removed pre-v0.12.0 control-vector keys to v0.12.0 adapter fields
+		if v, ok := eng["control-vector"]; ok && form.Adapter == "" {
+			form.Adapter = jsonToString(v)
 		}
-		if v, ok := eng["control-vector-scaled"]; ok {
-			form.ControlVectorScaled = jsonToString(v)
+		if v, ok := eng["control-vector-layer-range"]; ok && form.AdapterLayers == "" {
+			form.AdapterLayers = strings.Join(strings.Fields(strings.ReplaceAll(jsonToString(v), ",", " ")), " ")
 		}
-		if v, ok := eng["control-vector-layer-range"]; ok {
-			form.ControlVectorLayerRange = strings.ReplaceAll(jsonToString(v), ",", " ")
-		}
-		if v, ok := eng["cvec-mode"]; ok {
-			form.CvecMode = jsonToString(v)
-		}
-		if v, ok := eng["cvec-dir"]; ok {
-			form.CvecDir = jsonToString(v)
+		if v, ok := eng["cvec-mode"]; ok && form.AdapterMode == "" {
+			form.AdapterMode = jsonToString(v)
 		}
 		if v, ok := eng["gap-warnings"]; ok {
 			form.GapWarnings = jsonToString(v)
@@ -696,11 +700,18 @@ func (a *App) LoadConfigProfile(path string) (ServerConfigForm, error) {
 
 	// Parse models[] block: first model populates core form defaults; additional differing models populate ModelOverrides
 	if rawModels, ok := doc["models"].([]interface{}); ok && len(rawModels) > 0 {
-		for idx, item := range rawModels {
+		modelIdx := 0
+		for _, item := range rawModels {
 			mMap, ok := item.(map[string]interface{})
 			if !ok {
 				continue
 			}
+			// Skip v0.12.0 adapter alias entries (they share another entry's engine via "base")
+			if _, isAdapterEntry := mMap["base"]; isAdapterEntry {
+				continue
+			}
+			idx := modelIdx
+			modelIdx++
 			mRel, _ := mMap["model"].(string)
 			resolved := mRel
 			if !filepath.IsAbs(resolved) {
@@ -721,6 +732,18 @@ func (a *App) LoadConfigProfile(path string) (ServerConfigForm, error) {
 
 			if v, ok := mMap["kv-disk"]; ok && form.KVDisk == "" {
 				form.KVDisk = jsonToString(v)
+			}
+			if v, ok := mMap["kv-resident"]; ok && form.KVResident == "" {
+				form.KVResident = jsonToString(v)
+			}
+			if jsonToBool(mMap["terse"]) && !form.Terse {
+				form.Terse = true
+			}
+			if jsonToBool(mMap["late-edit-checkpoint"]) && !form.LateEditCheckpoint {
+				form.LateEditCheckpoint = true
+			}
+			if rawAd, ok := mMap["adapter"]; ok && (idx == 0 || form.Adapter == "") {
+				applyAdapterSpecToForm(&form, rawAd)
 			}
 			if idx == 0 {
 				if v, ok := mMap["max-context"]; ok {
@@ -843,4 +866,35 @@ func (a *App) LoadConfigProfile(path string) (ServerConfigForm, error) {
 	}
 
 	return form, nil
+}
+
+func applyAdapterSpecToForm(form *ServerConfigForm, raw interface{}) {
+	if list, ok := raw.([]interface{}); ok {
+		if len(list) == 0 {
+			return
+		}
+		raw = list[0]
+	}
+	switch t := raw.(type) {
+	case string:
+		if s := strings.TrimSpace(t); s != "" {
+			form.Adapter = s
+		}
+	case map[string]interface{}:
+		if f, ok := t["file"].(string); ok && strings.TrimSpace(f) != "" {
+			form.Adapter = strings.TrimSpace(f)
+		}
+		if s, ok := t["scale"]; ok {
+			form.AdapterScale = jsonToString(s)
+		}
+		if l, ok := t["layers"]; ok {
+			form.AdapterLayers = strings.Join(strings.Fields(strings.ReplaceAll(jsonToString(l), ",", " ")), " ")
+		}
+		if m, ok := t["mode"].(string); ok {
+			form.AdapterMode = strings.ToLower(strings.TrimSpace(m))
+		}
+		if d, ok := t["decode-only"].(bool); ok {
+			form.AdapterDecodeOnly = d
+		}
+	}
 }

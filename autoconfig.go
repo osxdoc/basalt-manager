@@ -202,7 +202,7 @@ func choiceFor(m LocalModel, form ServerConfigForm, hw HardwareInfo) ModelOverri
 	} else if ov.SpeedMode == "fast" && !canFast {
 		ov.SpeedMode = "balanced"
 	}
-	if !m.SupportsAdaptive {
+	if !m.SupportsProfileSave {
 		ov.LearnProfile = false
 	}
 	return ov
@@ -251,8 +251,8 @@ func (a *App) autoForm(form ServerConfigForm) ServerConfigForm {
 		drafter = "off"
 	}
 	setStr("drafter", &form.Drafter, drafter)
-	// Leave vram-reserve-mib unset (0) so Basalt v0.10.0 applies each model's own
-	// calibrated default (512 MiB Mistral, 700/300 MiB Qwen4, 1024 MiB Gemma/Inkling/Muse).
+	// Leave vram-reserve-mib unset (0) so Basalt v0.12.0 applies each model's own
+	// calibrated default (512 MiB Mistral & Hy4-flash, 700/300 MiB Qwen4, 1024 MiB Gemma/Inkling/Muse).
 	setInt("vramReserveMib", &form.VRAMReserveMiB, 0)
 	setInt("cacheDiskMib", &form.CacheDiskMiB, 32768)
 	if tight {
@@ -716,7 +716,7 @@ func (a *App) GetAutoInfo(form ServerConfigForm) AutoInfo {
 	mLive, livePlan, planChecking := a.modelWithSlotLimits(m, form)
 	effKV, autoSwitchedKV := mLive.BestKVForContext(form.KV, preferCompact, form.MaxContext)
 
-	canLearn := m.SupportsAdaptive && hasSpilledExperts(mLive)
+	canLearn := m.SupportsProfileSave && hasSpilledExperts(mLive)
 	mode := normalizeSpeedMode(ov.SpeedMode)
 
 	info := AutoInfo{
@@ -962,8 +962,10 @@ func basaltFlagDefault(key string) string {
 		return "none"
 	case "rope-scale":
 		return "1"
-	case "cvec-mode":
-		return "add"
+	case "log-colors":
+		return "auto"
+	case "terse", "late-edit-checkpoint", "adapter":
+		return "off"
 	case "trace-dir":
 		return "basalt-traces"
 	case "cost-in", "cost-out", "cost-cache-write", "cost-cache-hit":
@@ -994,6 +996,11 @@ func formatDiffValue(v interface{}) string {
 			parts[i] = strconv.Itoa(n)
 		}
 		return strings.Join(parts, ",")
+	case map[string]interface{}:
+		if s := formatAdapterCLIArg(t); s != "" {
+			return s
+		}
+		return fmt.Sprintf("%v", t)
 	default:
 		return fmt.Sprintf("%v", t)
 	}
@@ -1220,6 +1227,10 @@ func buildConfigDiff(rawForm, resolvedForm ServerConfigForm, m LocalModel, hw Ha
 				add(k, flag, "model", "off", eff, "user", tr("Enabled via speed mode (Maximum) to skip low-rank CPU/SSD experts.", "Durch den Tempo-Modus (Maximum) aktiviert, um niedergewichtete Off-Card-Experten zu überspringen."))
 			case "expert-profile-save":
 				add(k, flag, "model", "off", eff, "user", tr("Saves learned GPU expert placement across restarts.", "Speichert die gelernte GPU-Experten-Platzierung über Neustarts."))
+			case "kv-resident":
+				add(k, flag, "model", "0", eff, "user", tr("Controls where KV rows live (VRAM cells, pinned host RAM, or auto spill).", "Steuert, wo KV-Zeilen liegen (VRAM-Zellen, pinned Host-RAM oder automatischer Spill)."))
+			case "adapter":
+				add(k, flag, "model", "off", eff, "user", tr("Applies a LoRA adapter or control vector beside the base model.", "Wendet einen LoRA-Adapter oder Control Vector neben dem Basismodell an."))
 			default:
 				add(k, flag, "model", def, eff, "user", tr("Set manually.", "Manuell eingestellt."))
 			}

@@ -4,6 +4,13 @@ All notable changes to Basalt Manager are documented in this file.
 
 ## [Unreleased]
 
+## [2.16.0] - 2026-12-29
+
+- **Checked with Basalt v0.12.0:** Replaced the five removed control-vector flags (`--control-vector*`, `--cvec-*`) with `--adapter` (`adapter`, `adapterScale`, `adapterLayers`, `adapterMode`, `adapterDecodeOnly`), written per model for supported architectures and migrated automatically when loading older profiles. Adapter alias entries (`base`) in configs are skipped cleanly.
+- **New v0.12.0 options:** Added `--terse` (Qwen4), `--late-edit-checkpoint` (Mistral 5 Nano & Muse Glimmer 1.5), `--log-colors`, and `basalt-bench --notes`. Expanded `--kv-resident` to support `host` (Mistral 5 Nano, Muse Glimmer 1.5) and `auto` (Muse Glimmer 1.5) per model, and allowed `--kv fp16` with `--kv-disk`.
+- **New model & hardware support:** Added **Hy4.1-flash** and community **Hy4.1-flash STQ-Trellis** packs to the catalog (with DeepSeek 1214 deduplication for v0.12.0 `models.json`). Added `nvfp4` KV for Gemma 4, experimental `int8`/`nvfp4` KV for Hy4-flash/Hy4.1-flash (`auto` stays `fp8`), `--expert-profile-save` for DeepSeek V4.1, `--vision dynamic` in Mistral 5 Nano tensor mode, `drafter=dmtp` guard on `split`/`tensor`, and updated per-arch support flags (`mmap-experts`, `ple-row-cache`, `prompt-cache-every`, `suffix-draft`, `glm5next` split).
+- **Qwen3.6-35B-A3B deprecation:** Marked as deprecated in the catalog (pointing to `Qwen4-35B-A3B`), added a preflight warning, and explained missing `qwen35moe` start failures.
+
 ## [2.15.1] - 2026-12-26
 
 - **End background apps:** Remembered end/keep choices are now stored per full program path instead of exe file name, so two programs with the same exe name in different folders no longer overwrite each other's preselection. Legacy exe-name entries from v2.15.0 are cleaned up on load.

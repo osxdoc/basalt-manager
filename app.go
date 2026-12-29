@@ -231,6 +231,10 @@ type App struct {
 	planCache   map[livePlanKey]livePlanResult
 	planPending map[livePlanKey]bool
 	slotLimits  map[slotLimitKey]map[string]ContextLimitInfo
+
+	hfMu           sync.RWMutex
+	hfFilesCache   map[string]hfFilesCacheEntry
+	hfEnrichCancel context.CancelFunc
 }
 
 type livePlanKey struct {
@@ -509,6 +513,12 @@ func (a *App) shutdown(ctx context.Context) {
 	default:
 		close(a.stopPoll)
 	}
+	a.hfMu.Lock()
+	if a.hfEnrichCancel != nil {
+		a.hfEnrichCancel()
+		a.hfEnrichCancel = nil
+	}
+	a.hfMu.Unlock()
 	a.CancelTune()
 	_ = a.StopServer()
 	_ = a.StopAuxTool()

@@ -14,8 +14,16 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
+
+const hfFilesCacheTTL = 10 * time.Minute
+
+type hfFilesCacheEntry struct {
+	files []HFFile
+	at    time.Time
+}
 
 var (
 	hfRepoRe         = regexp.MustCompile(`huggingface\.co/([^/]+/[^/?#]+)`)
@@ -64,6 +72,124 @@ func formatBytes(b int64) string {
 	return fmt.Sprintf("%.1f MB", float64(b)/mb)
 }
 
+func formatSizeRange(minBytes, maxBytes int64) string {
+	if minBytes <= 0 && maxBytes <= 0 {
+		return ""
+	}
+	if maxBytes <= 0 || minBytes == maxBytes {
+		return formatBytes(minBytes)
+	}
+	if minBytes <= 0 {
+		return formatBytes(maxBytes)
+	}
+	const gb = 1e9
+	if float64(minBytes) >= gb && float64(maxBytes) >= gb {
+		minGB, maxGB := float64(minBytes)/gb, float64(maxBytes)/gb
+		lo, hi := fmt.Sprintf("%.1f", minGB), fmt.Sprintf("%.1f", maxGB)
+		if lo == hi {
+			return fmt.Sprintf("%.2f – %.2f GB", minGB, maxGB)
+		}
+		return fmt.Sprintf("%s – %s GB", lo, hi)
+	}
+	return formatBytes(minBytes) + " – " + formatBytes(maxBytes)
+}
+
+// countBasaltVersions counts logical model versions across .basalt paths,
+// collapsing multi-part packs (base-01.basalt, base-02.basalt, ...) with >= 2
+// parts into a single version.
+func countBasaltVersions(paths []string) int {
+	if len(paths) == 0 {
+		return 0
+	}
+	partCounts := make(map[string]int)
+	standalone := 0
+	for _, p := range paths {
+		if !strings.HasSuffix(strings.ToLower(p), ".basalt") {
+			continue
+		}
+		if base, _, ok := parseMultiPartBasalt(filepath.Base(p)); ok {
+			partCounts[base]++
+		} else {
+			standalone++
+		}
+	}
+	versions := standalone
+	for _, cnt := range partCounts {
+		if cnt >= 2 {
+			versions++
+		} else {
+			versions += cnt
+		}
+	}
+	return versions
+}
+
+// annotateAndSummarizeHFFiles tags multi-part files (>= 2 parts sharing a base)
+// with part number, part count and group total size, and computes the version
+// count and min/max version download size across the repo.
+func annotateAndSummarizeHFFiles(files []HFFile) (minBytes, maxBytes int64, versionCount int, sizeLabel string) {
+	if len(files) == 0 {
+		return 0, 0, 0, ""
+	}
+	groups := make(map[string][]int)
+	partNums := make([]int, len(files))
+	for i := range files {
+		files[i].PartNum = 0
+		files[i].PartsCount = 0
+		files[i].GroupSizeBytes = 0
+		files[i].GroupSizeLabel = ""
+		if base, pNum, ok := parseMultiPartBasalt(files[i].FileName); ok {
+			groups[base] = append(groups[base], i)
+			partNums[i] = pNum
+		}
+	}
+
+	inGroup := make([]bool, len(files))
+	var versionSizes []int64
+	for _, idxs := range groups {
+		if len(idxs) < 2 {
+			continue
+		}
+		var total int64
+		for _, idx := range idxs {
+			inGroup[idx] = true
+			if files[idx].SizeBytes > 0 {
+				total += files[idx].SizeBytes
+			}
+		}
+		totalLabel := formatBytes(total)
+		for _, idx := range idxs {
+			files[idx].PartNum = partNums[idx]
+			files[idx].PartsCount = len(idxs)
+			files[idx].GroupSizeBytes = total
+			files[idx].GroupSizeLabel = totalLabel
+		}
+		versionCount++
+		if total > 0 {
+			versionSizes = append(versionSizes, total)
+		}
+	}
+	for i := range files {
+		if inGroup[i] {
+			continue
+		}
+		versionCount++
+		if files[i].SizeBytes > 0 {
+			versionSizes = append(versionSizes, files[i].SizeBytes)
+		}
+	}
+	for _, sz := range versionSizes {
+		if minBytes == 0 || sz < minBytes {
+			minBytes = sz
+		}
+		if sz > maxBytes {
+			maxBytes = sz
+		}
+	}
+	sizeLabel = formatSizeRange(minBytes, maxBytes)
+	return minBytes, maxBytes, versionCount, sizeLabel
+}
+
 // nominalRAMGB maps OS-reported usable GiB (e.g. 61.4 GiB on a 64 GB Windows system
 // due to hardware/iGPU reservation) to its nominal installed RAM class.
 func nominalRAMGB(usableGiB float64) float64 {
@@ -107,6 +233,14 @@ func recommendedDefaultFile(entryID string, hint CatalogHint, hw HardwareInfo) s
 			return "Muse-Glimmer-1.5-30B-STQ-2.50bpw-Attn3.00.basalt"
 		}
 		return "Muse-Glimmer-1.5-30B-STQ-2.00bpw-Attn2.50.basalt"
+	case "Hy4.1-flash-STQ":
+		if ramGB >= 128 || vramGB >= 96 {
+			return "Hy4.1-Flash-STQ-4.000bpw-exp.basalt"
+		}
+		if ramGB >= 96 {
+			return "Hy4.1-Flash-STQ-3.500bpw-exp.basalt"
+		}
+		return "Hy4.1-Flash-STQ-3.000bpw-exp.basalt"
 	}
 	return hint.DefaultFile
 }
@@ -126,6 +260,13 @@ func (a *App) hardwareFitFor(entry CatalogEntryRaw, hw HardwareInfo) (string, st
 		recRAM = hint.RecRAMGB
 	}
 
+	if entry.Successor != "" || entry.ID == "Qwen3.6-35B-A3B" {
+		succ := entry.Successor
+		if succ == "" {
+			succ = "Qwen4-35B-A3B"
+		}
+		return fmt.Sprintf(tr("Deprecated in v0.12.0 (use %s)", "Veraltet in v0.12.0 (nutze %s)"), succ), "no"
+	}
 	if !entry.ExpertsInRAM && minVRAM > vramGB {
 		return fmt.Sprintf(tr("Too large (needs >= %.0f GB VRAM)", "Zu groß (braucht >= %.0f GB VRAM)"), minVRAM), "no"
 	}
@@ -235,7 +376,40 @@ func isCatalogEntryInstalled(entryID, defaultFile string, localNames []string) b
 			}
 		}
 		return false
+	case "Hy4.1-flash":
+		for _, ln := range localNames {
+			normLn := normName(ln)
+			if strings.Contains(normLn, "hy41flash") && !strings.Contains(normLn, "stq") {
+				return true
+			}
+		}
+		return false
+	case "Hy4.1-flash-STQ":
+		for _, ln := range localNames {
+			normLn := normName(ln)
+			if strings.Contains(normLn, "hy41flash") && strings.Contains(normLn, "stq") {
+				return true
+			}
+		}
+		return false
+	case "Hy4-flash":
+		for _, ln := range localNames {
+			normLn := normName(ln)
+			if strings.Contains(normLn, "hy4flash") && !strings.Contains(normLn, "hy41") && !strings.Contains(normLn, "stq") {
+				return true
+			}
+		}
+		return false
 	case "DeepSeek-V4.1-Flash":
+		if strings.Contains(strings.ToLower(defaultFile), "1214") {
+			for _, ln := range localNames {
+				normLn := normName(ln)
+				if strings.Contains(normLn, "deepseek") && strings.Contains(normLn, "1214") && !strings.Contains(normLn, "stq") {
+					return true
+				}
+			}
+			return false
+		}
 		for _, ln := range localNames {
 			normLn := normName(ln)
 			if strings.Contains(normLn, "deepseek") && !strings.Contains(normLn, "1214") && !strings.Contains(normLn, "stq") {
@@ -274,11 +448,18 @@ func parseCatalogJSON(rawBytes []byte) ([]CatalogEntryRaw, error) {
 }
 
 func (a *App) buildCatalogFromEntries(entries []CatalogEntryRaw, hw HardwareInfo, localModels []LocalModel) []CatalogItem {
+	officialDeepSeekIs1214 := false
+	for _, entry := range entries {
+		if entry.ID == "DeepSeek-V4.1-Flash" && strings.Contains(strings.ToLower(entry.Pack), "1214") {
+			officialDeepSeekIs1214 = true
+			break
+		}
+	}
 	seenIDs := make(map[string]bool, len(entries))
 	mergedEntries := make([]CatalogEntryRaw, 0, len(entries)+len(communityCatalogEntries))
 	for _, entry := range entries {
-		// Insert newer DeepSeek-V4.1-Flash-1214 BEFORE older 1017 entry
-		if entry.ID == "DeepSeek-V4.1-Flash" {
+		// Insert newer DeepSeek-V4.1-Flash-1214 BEFORE older 1017 entry (skip when official already points to 1214 in v0.12.0+)
+		if entry.ID == "DeepSeek-V4.1-Flash" && !officialDeepSeekIs1214 {
 			for _, comm := range communityCatalogEntries {
 				if comm.ID == "DeepSeek-V4.1-Flash-1214" && !seenIDs[comm.ID] {
 					seenIDs[comm.ID] = true
@@ -297,9 +478,21 @@ func (a *App) buildCatalogFromEntries(entries []CatalogEntryRaw, hw HardwareInfo
 				}
 			}
 		}
+		// Insert curated Hy4.1-flash STQ pack directly after official Hy4.1-flash
+		if entry.ID == "Hy4.1-flash" {
+			for _, comm := range communityCatalogEntries {
+				if comm.ID == "Hy4.1-flash-STQ" && !seenIDs[comm.ID] {
+					seenIDs[comm.ID] = true
+					mergedEntries = append(mergedEntries, comm)
+				}
+			}
+		}
 		// Insert remaining DeepSeek community packs right after DeepSeek-V4.1-Flash
 		if entry.ID == "DeepSeek-V4.1-Flash" {
 			for _, comm := range communityCatalogEntries {
+				if officialDeepSeekIs1214 && comm.ID == "DeepSeek-V4.1-Flash-1214" {
+					continue
+				}
 				if strings.HasPrefix(comm.ID, "DeepSeek-V4.1-Flash-") && !seenIDs[comm.ID] {
 					seenIDs[comm.ID] = true
 					mergedEntries = append(mergedEntries, comm)
@@ -308,6 +501,9 @@ func (a *App) buildCatalogFromEntries(entries []CatalogEntryRaw, hw HardwareInfo
 		}
 	}
 	for _, comm := range communityCatalogEntries {
+		if officialDeepSeekIs1214 && comm.ID == "DeepSeek-V4.1-Flash-1214" {
+			continue
+		}
 		if !seenIDs[comm.ID] {
 			seenIDs[comm.ID] = true
 			mergedEntries = append(mergedEntries, comm)
@@ -322,6 +518,12 @@ func (a *App) buildCatalogFromEntries(entries []CatalogEntryRaw, hw HardwareInfo
 	items := make([]CatalogItem, 0, len(mergedEntries))
 	for _, entry := range mergedEntries {
 		hint, hasHint := catalogHints[entry.ID]
+		if entry.ID == "DeepSeek-V4.1-Flash" && officialDeepSeekIs1214 {
+			if h1214, ok := catalogHints["DeepSeek-V4.1-Flash-1214"]; ok {
+				hint = h1214
+				hasHint = true
+			}
+		}
 		if entry.Pack == "" {
 			entry.Pack = hint.Pack
 		}
@@ -347,6 +549,10 @@ func (a *App) buildCatalogFromEntries(entries []CatalogEntryRaw, hw HardwareInfo
 		}
 
 		installed := isCatalogEntryInstalled(entry.ID, defaultFile, localNames)
+		verCount := countBasaltVersions(entry.Packs)
+		if verCount == 0 && defaultFile != "" {
+			verCount = 1
+		}
 
 		items = append(items, CatalogItem{
 			ID:           entry.ID,
@@ -358,11 +564,13 @@ func (a *App) buildCatalogFromEntries(entries []CatalogEntryRaw, hw HardwareInfo
 			MaxGPUs:      entry.MaxGPUs,
 			ExpertsInRAM: entry.ExpertsInRAM,
 			Pack:         entry.Pack,
+			Packs:        entry.Packs,
 			RepoID:       repoIDFromURL(entry.Pack),
 			Guide:        entry.Guide,
 			SizeGB:       sizeGB,
 			SizeLabel:    sizeLabel,
 			DefaultFile:  defaultFile,
+			VersionCount: verCount,
 			Note:         hint.Note,
 			FitText:      fitText,
 			FitLevel:     fitLevel,
@@ -494,14 +702,61 @@ func (a *App) RefreshCatalog() CatalogRefreshResult {
 	}
 }
 
-func (a *App) FetchHFFiles(repoInput string) ([]HFFile, error) {
-	repoID := normalizeHFRepoInput(repoInput)
-	if repoID == "" {
-		return nil, errors.New(tr("Please enter a Hugging Face repository (owner/repo) or URL.", "Bitte ein Hugging-Face-Repository (Besitzer/Repo) oder eine URL angeben."))
+func (a *App) getCachedHFFiles(repoID string) ([]HFFile, bool) {
+	a.hfMu.RLock()
+	defer a.hfMu.RUnlock()
+	if a.hfFilesCache == nil {
+		return nil, false
 	}
+	entry, ok := a.hfFilesCache[repoID]
+	if !ok || time.Since(entry.at) >= hfFilesCacheTTL {
+		return nil, false
+	}
+	out := make([]HFFile, len(entry.files))
+	copy(out, entry.files)
+	return out, true
+}
+
+func (a *App) setCachedHFFiles(repoID string, files []HFFile) {
+	cp := make([]HFFile, len(files))
+	copy(cp, files)
+	a.hfMu.Lock()
+	if a.hfFilesCache == nil {
+		a.hfFilesCache = make(map[string]hfFilesCacheEntry)
+	}
+	a.hfFilesCache[repoID] = hfFilesCacheEntry{
+		files: cp,
+		at:    time.Now(),
+	}
+	a.hfMu.Unlock()
+}
+
+func (a *App) applyInstalledFlags(files []HFFile) []HFFile {
+	a.mu.RLock()
+	installedSet := make(map[string]bool, len(a.localModels))
+	for _, m := range a.localModels {
+		installedSet[strings.ToLower(m.FileName)] = true
+	}
+	modelsDir := a.modelsDir
+	a.mu.RUnlock()
+
+	out := make([]HFFile, len(files))
+	copy(out, files)
+	for i := range out {
+		base := out[i].FileName
+		if base == "" {
+			base = filepath.Base(out[i].Path)
+			out[i].FileName = base
+		}
+		out[i].Installed = installedSet[strings.ToLower(base)] || (modelsDir != "" && fileExists(filepath.Join(modelsDir, base)))
+	}
+	return out
+}
+
+func fetchHFFilesRemote(ctx context.Context, repoID string) ([]HFFile, error) {
 	apiURL := fmt.Sprintf("%s/api/models/%s/tree/main?recursive=true", strings.TrimRight(hfAPIBase, "/"), repoID)
 	client := &http.Client{Timeout: 20 * time.Second}
-	req, err := http.NewRequest("GET", apiURL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -532,14 +787,6 @@ func (a *App) FetchHFFiles(repoInput string) ([]HFFile, error) {
 		return nil, err
 	}
 
-	a.mu.RLock()
-	installedSet := make(map[string]bool, len(a.localModels))
-	for _, m := range a.localModels {
-		installedSet[strings.ToLower(m.FileName)] = true
-	}
-	modelsDir := a.modelsDir
-	a.mu.RUnlock()
-
 	var files []HFFile
 	for _, e := range entries {
 		if e.Type == "file" && strings.HasSuffix(strings.ToLower(e.Path), ".basalt") {
@@ -548,13 +795,11 @@ func (a *App) FetchHFFiles(repoInput string) ([]HFFile, error) {
 				sz = e.LFS.Size
 			}
 			base := filepath.Base(e.Path)
-			installed := installedSet[strings.ToLower(base)] || (modelsDir != "" && fileExists(filepath.Join(modelsDir, base)))
 			files = append(files, HFFile{
 				Path:      e.Path,
 				FileName:  base,
 				SizeBytes: sz,
 				SizeLabel: formatBytes(sz),
-				Installed: installed,
 			})
 		}
 	}
@@ -562,7 +807,127 @@ func (a *App) FetchHFFiles(repoInput string) ([]HFFile, error) {
 	if files == nil {
 		files = []HFFile{}
 	}
+	annotateAndSummarizeHFFiles(files)
 	return files, nil
+}
+
+func (a *App) FetchHFFiles(repoInput string) ([]HFFile, error) {
+	repoID := normalizeHFRepoInput(repoInput)
+	if repoID == "" {
+		return nil, errors.New(tr("Please enter a Hugging Face repository (owner/repo) or URL.", "Bitte ein Hugging-Face-Repository (Besitzer/Repo) oder eine URL angeben."))
+	}
+	if cached, ok := a.getCachedHFFiles(repoID); ok {
+		return a.applyInstalledFlags(cached), nil
+	}
+	files, err := fetchHFFilesRemote(context.Background(), repoID)
+	if err != nil {
+		return nil, err
+	}
+	a.setCachedHFFiles(repoID, files)
+	return a.applyInstalledFlags(files), nil
+}
+
+func (a *App) fetchHFRepoSizeUpdate(ctx context.Context, repoID string) (HFRepoSizeUpdate, error) {
+	files, ok := a.getCachedHFFiles(repoID)
+	if !ok {
+		var err error
+		files, err = fetchHFFilesRemote(ctx, repoID)
+		if err != nil {
+			return HFRepoSizeUpdate{}, err
+		}
+		a.setCachedHFFiles(repoID, files)
+	}
+	minBytes, maxBytes, verCount, sizeLabel := annotateAndSummarizeHFFiles(files)
+	return HFRepoSizeUpdate{
+		RepoID:       repoID,
+		BasaltCount:  len(files),
+		VersionCount: verCount,
+		MinSizeBytes: minBytes,
+		MaxSizeBytes: maxBytes,
+		SizeLabel:    sizeLabel,
+		Files:        a.applyInstalledFlags(files),
+	}, nil
+}
+
+func (a *App) startHFRepoSizeEnrichment(repoIDs []string) {
+	if len(repoIDs) == 0 || a.ctx == nil {
+		return
+	}
+	a.hfMu.Lock()
+	if a.hfEnrichCancel != nil {
+		a.hfEnrichCancel()
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 45*time.Second)
+	a.hfEnrichCancel = cancel
+	a.hfMu.Unlock()
+
+	go func() {
+		defer cancel()
+		jobs := make(chan string, len(repoIDs))
+		for _, id := range repoIDs {
+			jobs <- id
+		}
+		close(jobs)
+
+		updates := make(chan HFRepoSizeUpdate, len(repoIDs))
+		workers := 6
+		if len(repoIDs) < workers {
+			workers = len(repoIDs)
+		}
+		var wg sync.WaitGroup
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for id := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					upd, err := a.fetchHFRepoSizeUpdate(ctx, id)
+					if err != nil || ctx.Err() != nil {
+						continue
+					}
+					updates <- upd
+				}
+			}()
+		}
+		go func() {
+			wg.Wait()
+			close(updates)
+		}()
+
+		var batch []HFRepoSizeUpdate
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		flush := func() {
+			if len(batch) == 0 {
+				return
+			}
+			out := make([]HFRepoSizeUpdate, len(batch))
+			copy(out, batch)
+			batch = batch[:0]
+			a.emitEvent("hf:repoSizes", out)
+		}
+
+		for {
+			select {
+			case upd, ok := <-updates:
+				if !ok {
+					flush()
+					return
+				}
+				batch = append(batch, upd)
+				if len(batch) >= 4 {
+					flush()
+				}
+			case <-ticker.C:
+				flush()
+			case <-ctx.Done():
+				flush()
+				return
+			}
+		}
+	}()
 }
 
 // SearchHFBasaltModels searches Hugging Face for repositories containing .basalt model files.
@@ -621,33 +986,50 @@ func (a *App) SearchHFBasaltModels(query, sortBy string) ([]HFRepoSummary, error
 	}
 
 	results := make([]HFRepoSummary, 0, len(raw))
+	var uncached []string
 	for _, item := range raw {
 		if item.ID == "" {
 			continue
 		}
-		basaltCount := 0
+		var basaltPaths []string
 		for _, s := range item.Siblings {
 			if strings.HasSuffix(strings.ToLower(s.RFilename), ".basalt") {
-				basaltCount++
+				basaltPaths = append(basaltPaths, s.RFilename)
 			}
 		}
-		if basaltCount == 0 {
+		if len(basaltPaths) == 0 {
 			continue
 		}
 		author, name := "", item.ID
 		if parts := strings.SplitN(item.ID, "/", 2); len(parts) == 2 {
 			author, name = parts[0], parts[1]
 		}
-		results = append(results, HFRepoSummary{
+		summary := HFRepoSummary{
 			RepoID:       item.ID,
 			Author:       author,
 			Name:         name,
 			Downloads:    item.Downloads,
 			Likes:        item.Likes,
 			LastModified: item.LastModified,
-			BasaltCount:  basaltCount,
+			BasaltCount:  len(basaltPaths),
+			VersionCount: countBasaltVersions(basaltPaths),
 			URL:          "https://huggingface.co/" + item.ID,
-		})
+		}
+		if cached, ok := a.getCachedHFFiles(item.ID); ok {
+			minBytes, maxBytes, verCount, sizeLabel := annotateAndSummarizeHFFiles(cached)
+			summary.MinSizeBytes = minBytes
+			summary.MaxSizeBytes = maxBytes
+			summary.SizeLabel = sizeLabel
+			if verCount > 0 {
+				summary.VersionCount = verCount
+			}
+		} else {
+			uncached = append(uncached, item.ID)
+		}
+		results = append(results, summary)
+	}
+	if len(uncached) > 0 && a.ctx != nil {
+		a.startHFRepoSizeEnrichment(uncached)
 	}
 	return results, nil
 }
@@ -728,10 +1110,11 @@ func (a *App) runModelDownload(ctx context.Context, repoID, filename, modelsDir 
 
 	a.emitLog(fmt.Sprintf(tr("[download] Starting download: %s / %s -> %s", "[download] Starte Download: %s / %s -> %s"), repoID, filename, finalPath), "accent")
 	a.emitEvent("download:progress", DownloadProgress{
-		Active:   true,
-		RepoID:   repoID,
-		FileName: baseName,
-		Status:   tr("Connecting to Hugging Face...", "Verbinde mit Hugging Face..."),
+		Active:          true,
+		RepoID:          repoID,
+		FileName:        baseName,
+		DownloadedBytes: existing,
+		Status:          tr("Connecting to Hugging Face...", "Verbinde mit Hugging Face..."),
 	})
 
 	req, err := http.NewRequestWithContext(ctx, "GET", dlURL, nil)
@@ -781,6 +1164,20 @@ func (a *App) runModelDownload(ctx context.Context, repoID, filename, modelsDir 
 		a.emitDownloadError(repoID, baseName, err)
 		return
 	}
+
+	initPct := 0.0
+	if existing > 0 && totalBytes > 0 {
+		initPct = math.Round(math.Min(99.9, (float64(existing)/float64(totalBytes))*100.0)*10) / 10
+	}
+	a.emitEvent("download:progress", DownloadProgress{
+		Active:          true,
+		RepoID:          repoID,
+		FileName:        baseName,
+		DownloadedBytes: existing,
+		TotalBytes:      totalBytes,
+		Percent:         initPct,
+		Status:          fmt.Sprintf(tr("Downloading %s...", "Lade %s..."), baseName),
+	})
 
 	buf := make([]byte, 512*1024)
 	downloaded := existing

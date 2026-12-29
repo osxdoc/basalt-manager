@@ -436,11 +436,6 @@ func TestAllV073OptionsAndBasaltConfigValidation(t *testing.T) {
 		CostOut:                 "1.5",
 		CostCacheWrite:          "0.6",
 		CostCacheHit:            "0.1",
-		ControlVector:           "cvec.gguf",
-		ControlVectorScaled:     "cvec.gguf:0.5",
-		ControlVectorLayerRange: "5 35",
-		CvecMode:                "project",
-		CvecDir:                 "per-layer",
 		GapWarnings:             "all",
 		TraceRing:               "15",
 		TraceDir:                "basalt-traces",
@@ -481,6 +476,9 @@ func TestAllV073OptionsAndBasaltConfigValidation(t *testing.T) {
 	}
 	if m0["kv-pool"] != "300k" {
 		t.Errorf("expected models[0].kv-pool=300k, got %v", m0["kv-pool"])
+	}
+	if m0["kv-resident"] != 20480 {
+		t.Errorf("expected models[0].kv-resident=20480, got %v", m0["kv-resident"])
 	}
 	if eng["dmtp-weights"] != "bf16" {
 		t.Errorf("expected engine.dmtp-weights=bf16, got %v", eng["dmtp-weights"])

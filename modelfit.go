@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 )
@@ -27,6 +28,7 @@ var archRefusesKVFloor = map[string]bool{
 // archRefusesGPUSplit lists architectures that refuse --gpu-mode split.
 var archRefusesGPUSplit = map[string]bool{
 	"mistral5": true,
+	"glm5next": true,
 }
 
 // archRefusesGPUPeer lists architectures that refuse --gpu-mode peer.
@@ -41,8 +43,9 @@ func acceptsTensor(m LocalModel) bool {
 	return m.Arch == "mistral5" || (m.Arch == "qwen4exp" && isQwen4_35B(m.ModelName, m.FileName))
 }
 
-// tensorOneSlot says whether this GPU mode limits m to one conversation and no
-// pictures: Mistral 5 Nano in tensor mode refuses --vision and --max-running.
+// tensorOneSlot says whether this GPU mode limits m to one conversation:
+// Mistral 5 Nano in tensor mode refuses --max-running > 1 (since Basalt v0.12.0
+// it supports --vision dynamic).
 func tensorOneSlot(m LocalModel, writtenMode string) bool {
 	return m.Arch == "mistral5" && writtenMode == "tensor"
 }
@@ -68,8 +71,8 @@ func writtenGPUMode(m LocalModel, form ServerConfigForm) string {
 const kvDiskMinResident = 20480
 
 // kvDiskFor returns the kv-disk folder to write for model m ("" = none).
-// Basalt v0.11.0 refuses it without int8 KV and an explicit kv-resident, with
-// more than one conversation, and with a layer split.
+// Basalt v0.12.0 accepts int8 and fp16 KV with an explicit kv-resident, one
+// conversation at a time, and no layer split/tensor mode.
 func kvDiskFor(m LocalModel, form ServerConfigForm) (dir string, note string) {
 	dir = strings.TrimSpace(form.KVDisk)
 	if dir == "" {
@@ -78,11 +81,12 @@ func kvDiskFor(m LocalModel, form ServerConfigForm) (dir string, note string) {
 	resident, _ := parseOptInt(form.KVResident)
 	mode := writtenGPUMode(m, form)
 	why := ""
+	kv := kvTypeFor(m, form)
 	switch {
 	case m.Arch != "qwen4exp":
 		why = tr("only Qwen4-35B-A3B and Flash-Next support it", "nur Qwen4-35B-A3B und Flash-Next unterstützen das")
-	case kvTypeFor(m, form) != "int8":
-		why = tr("it needs the KV format int8", "es braucht das KV-Format int8")
+	case kv != "int8" && kv != "fp16":
+		why = tr("it needs the KV format int8 or fp16", "es braucht das KV-Format int8 oder fp16")
 	case resident < kvDiskMinResident:
 		why = fmt.Sprintf(tr("it needs kv-resident of at least %d", "es braucht kv-resident ab %d"), kvDiskMinResident)
 	case effectiveSlots(m, formSlotsFor(m, form)) > 1:
@@ -101,8 +105,94 @@ func kvDiskFor(m LocalModel, form ServerConfigForm) (dir string, note string) {
 // archVisionDynamicOnly lists architectures whose only image mode is
 // --vision dynamic (cpu and a GPU sidecar are refused).
 var archVisionDynamicOnly = map[string]bool{
+	"deepseek41":  true,
+	"hy4flash":    true,
+	"inkling2":    true,
+	"gemma4":      true,
 	"mistral5":    true,
 	"museglimmer": true,
+}
+
+// kvResidentFor validates --kv-resident per architecture (Basalt v0.12.0):
+// numeric cell counts on qwen4exp/qwen35/qwen35moe, "host" on mistral5 and
+// museglimmer, and "auto" on museglimmer only.
+func kvResidentFor(m LocalModel, form ServerConfigForm) (val interface{}, ok bool, note string) {
+	raw := strings.TrimSpace(form.KVResident)
+	if raw == "" || raw == "0" {
+		return nil, false, ""
+	}
+	low := strings.ToLower(raw)
+	switch low {
+	case "host":
+		if m.Arch == "mistral5" || m.Arch == "museglimmer" {
+			return "host", true, ""
+		}
+		return nil, false, fmt.Sprintf(tr("kv-resident=host is not written for %s: only Mistral 5 Nano and Muse Glimmer 1.5 support it.", "kv-resident=host wird für %s nicht geschrieben: nur Mistral 5 Nano und Muse Glimmer 1.5 unterstützen das."), m.Alias)
+	case "auto":
+		if m.Arch == "museglimmer" {
+			return "auto", true, ""
+		}
+		return nil, false, fmt.Sprintf(tr("kv-resident=auto is not written for %s: only Muse Glimmer 1.5 supports it.", "kv-resident=auto wird für %s nicht geschrieben: nur Muse Glimmer 1.5 unterstützt das."), m.Alias)
+	}
+	if n, okInt := parseOptInt(raw); okInt && n > 0 {
+		if m.Arch == "qwen4exp" || m.Arch == "qwen35" || m.Arch == "qwen35moe" {
+			return n, true, ""
+		}
+		return nil, false, fmt.Sprintf(tr("kv-resident=%d is not written for %s: numeric values only run on Qwen4-35B-A3B, Flash-Next and Qwen3.8-27B.", "kv-resident=%d wird für %s nicht geschrieben: numerische Werte laufen nur auf Qwen4-35B-A3B, Flash-Next und Qwen3.8-27B."), n, m.Alias)
+	}
+	return nil, false, fmt.Sprintf(tr("kv-resident=%s is not written for %s: unrecognized value (use a number, host, or auto).", "kv-resident=%s wird für %s nicht geschrieben: unbekannter Wert (Zahl, host oder auto verwenden)."), raw, m.Alias)
+}
+
+// drafterFor drops drafter=dmtp when the GPU mode refuses it (split or tensor).
+func drafterFor(m LocalModel, form ServerConfigForm, requested string) (val string, note string) {
+	if requested == "dmtp" {
+		mode := writtenGPUMode(m, form)
+		if mode == "split" || mode == "tensor" {
+			return "", fmt.Sprintf(tr("drafter=dmtp is not written for %s: it does not run with gpu-mode %s.", "drafter=dmtp wird für %s nicht geschrieben: es läuft nicht mit gpu-mode %s."), m.Alias, mode)
+		}
+	}
+	return requested, ""
+}
+
+// archSupportsAdapter lists architectures that support --adapter (Basalt v0.12.0).
+var archSupportsAdapter = map[string]bool{
+	"qwen4exp":    true,
+	"museglimmer": true,
+	"mistral5":    true,
+	"deepseek41":  true,
+}
+
+// adapterFor builds the v0.12.0 "adapter" config value for model m.
+func adapterFor(m LocalModel, form ServerConfigForm) (val interface{}, ok bool, note string) {
+	path := strings.TrimSpace(form.Adapter)
+	if path == "" {
+		return nil, false, ""
+	}
+	if !archSupportsAdapter[m.Arch] {
+		return nil, false, fmt.Sprintf(tr("adapter is not written for %s: only Qwen4-35B-A3B, Flash-Next, Muse Glimmer 1.5, Mistral 5 Nano and DeepSeek 4.1 support adapters.", "adapter wird für %s nicht geschrieben: nur Qwen4-35B-A3B, Flash-Next, Muse Glimmer 1.5, Mistral 5 Nano und DeepSeek 4.1 unterstützen Adapter."), m.Alias)
+	}
+	spec := map[string]interface{}{"file": path}
+	hasOpts := false
+	if s, okF := parseOptFloat(form.AdapterScale); okF && s != 0 && !math.IsNaN(s) && !math.IsInf(s, 0) {
+		spec["scale"] = s
+		hasOpts = true
+	}
+	if pair, okP := parseIntPair(form.AdapterLayers); okP && pair[0] >= 0 && pair[1] >= pair[0] {
+		spec["layers"] = pair
+		hasOpts = true
+	}
+	if mode := strings.ToLower(strings.TrimSpace(form.AdapterMode)); mode == "add" || mode == "project" {
+		spec["mode"] = mode
+		hasOpts = true
+	}
+	if form.AdapterDecodeOnly {
+		spec["decode-only"] = true
+		hasOpts = true
+	}
+	if !hasOpts {
+		return path, true, ""
+	}
+	return spec, true, ""
 }
 
 // kvPoolFor returns the kv-pool value to write for model m. ok=false means
@@ -180,16 +270,25 @@ func modelFitNotes(m LocalModel, form ServerConfigForm) []fitNote {
 	if ov, ok := lookupOverride(form, m); ok && strings.TrimSpace(ov.Vision) != "" {
 		req = ov.Vision
 	}
-	vision, n := visionFor(m, req)
-	if tensorOneSlot(m, writtenGPUMode(m, form)) {
-		if vision != "" {
-			notes = append(notes, fitNote{"vision", fmt.Sprintf(tr("Pictures are off for %s: this model refuses them in tensor mode.", "Bilder sind für %s aus: dieses Modell lehnt sie im Tensor-Modus ab."), m.Alias)})
-		}
-		if effectiveSlots(m, formSlotsFor(m, form)) > 1 {
-			notes = append(notes, fitNote{"max-running", fmt.Sprintf(tr("%s runs one conversation at a time in tensor mode.", "%s führt im Tensor-Modus nur ein Gespräch gleichzeitig."), m.Alias)})
-		}
-	} else if n != "" {
+	_, n := visionFor(m, req)
+	if n != "" {
 		notes = append(notes, fitNote{"vision", n})
+	}
+	if tensorOneSlot(m, writtenGPUMode(m, form)) && effectiveSlots(m, formSlotsFor(m, form)) > 1 {
+		notes = append(notes, fitNote{"max-running", fmt.Sprintf(tr("%s runs one conversation at a time in tensor mode.", "%s führt im Tensor-Modus nur ein Gespräch gleichzeitig."), m.Alias)})
+	}
+	if _, _, n := kvResidentFor(m, form); n != "" {
+		notes = append(notes, fitNote{"kv-resident", n})
+	}
+	drafterReq := form.Drafter
+	if ov, ok := lookupOverride(form, m); ok && strings.TrimSpace(ov.Drafter) != "" {
+		drafterReq = ov.Drafter
+	}
+	if _, n := drafterFor(m, form, strings.TrimSpace(drafterReq)); n != "" {
+		notes = append(notes, fitNote{"drafter", n})
+	}
+	if _, _, n := adapterFor(m, form); n != "" {
+		notes = append(notes, fitNote{"adapter", n})
 	}
 	if _, n := kvDiskFor(m, form); n != "" {
 		notes = append(notes, fitNote{"kv-disk", n})

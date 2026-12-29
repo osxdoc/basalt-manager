@@ -136,8 +136,8 @@ func TestTensorMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := cfg["models"].([]map[string]interface{})
-	if e[0]["gpu-mode"] != "tensor" || e[0]["vision"] != nil || e[0]["max-running"] != nil {
-		t.Errorf("Mistral in tensor mode takes no vision and one slot, got %+v", e[0])
+	if e[0]["gpu-mode"] != "tensor" || e[0]["vision"] != "dynamic" || e[0]["max-running"] != nil {
+		t.Errorf("Mistral in tensor mode supports vision=dynamic and takes one slot, got %+v", e[0])
 	}
 	if e[1]["gpu-mode"] != "tensor" || e[1]["vision"] != "dynamic" || e[1]["max-running"] != 4 {
 		t.Errorf("Qwen4 keeps vision and slots in tensor mode, got %+v", e[1])
@@ -145,8 +145,8 @@ func TestTensorMode(t *testing.T) {
 	if e[2]["gpu-mode"] != "split" {
 		t.Errorf("a model without tensor mode falls back, got %+v", e[2])
 	}
-	if n := modelFitNotes(mis, form); len(n) != 2 {
-		t.Errorf("expected vision and max-running notes, got %+v", n)
+	if n := modelFitNotes(mis, form); len(n) != 1 || n[0].Setting != "max-running" {
+		t.Errorf("expected only max-running note, got %+v", n)
 	}
 	form.GPU = "0" // one card: the mode is not written and limits nothing
 	cfg, _ = app.buildConfigMap(form, filepath.Join(tmp, "c.json"))
@@ -167,6 +167,11 @@ func TestKVDiskOnlyWhereAccepted(t *testing.T) {
 	e := cfg["models"].([]map[string]interface{})[0]
 	if e["kv-disk"] != "D:/kv" || e["conversation-cache-mib"] != 0 || e["conversation-cache-disk-mib"] != 0 {
 		t.Errorf("expected kv-disk without conversation parking, got %+v", e)
+	}
+	fp16 := ok
+	fp16.KV = "fp16"
+	if d, n := kvDiskFor(qw, fp16); d != "D:/kv" || n != "" {
+		t.Errorf("fp16: kv-disk should be accepted in v0.12.0, got %q %q", d, n)
 	}
 	few, slots, kv := ok, ok, ok
 	few.KVResident, slots.Slots, kv.KV = "4096", 4, "nvfp4"

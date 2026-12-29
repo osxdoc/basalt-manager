@@ -52,6 +52,8 @@ const state = {
   hfOpenRepo: "",
   hfDirectRepo: "",
   hfFiles: {}, // repoId -> { loading, error, files }
+  hfRepoMeta: {}, // repoId -> { minSizeBytes, maxSizeBytes, sizeLabel, versionCount, basaltCount }
+  catOpenId: "",
   reloadingModels: false,
   reloadingCatalog: false,
   showAll: false,
@@ -118,6 +120,8 @@ const NOTES = {
   "Mistral-5-Nano": tr("Large, understands pictures.", "Groß, versteht Bilder."),
   "Muse-Glimmer-1.5-30B-STQ": tr("Muse Glimmer in a smaller pack that fits on one card. Understands pictures and videos.", "Muse Glimmer, kleiner gepackt, passt auf eine Karte. Versteht Bilder und Videos."),
   "Muse-Glimmer-1.5-30B": tr("Fast, understands pictures and videos.", "Schnell, versteht Bilder und Videos."),
+  "Hy4.1-flash": tr("Very large MoE with DFly2.1 drafter and pictures. Needs a lot of RAM.", "Sehr großes MoE mit DFly2.1-Drafter und Bildern. Braucht viel RAM."),
+  "Hy4.1-flash-STQ": tr("Hy4.1-flash in smaller STQ-Trellis packs with pictures.", "Hy4.1-flash in kleineren STQ-Trellis-Packs mit Bildern."),
 };
 
 // ------------------------------------------------------------------ Helpers
@@ -129,6 +133,83 @@ const num = (n) => Math.round(n).toLocaleString(tr("en-US", "de-DE"));
 const gb = (n) => `${Math.round(n)} GB`;
 const modelAt = (path) => state.models.find((m) => m.path === path);
 const overrideOf = (m) => state.form.modelOverrides?.[m.fileName] || {};
+
+function fmtDec(val, digits) {
+  return Number(val).toLocaleString(tr("en-US", "de-DE"), { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+function fmtBytes(bytes) {
+  const b = Number(bytes) || 0;
+  if (b <= 0) return "";
+  if (b >= 100e9) return `${fmtDec(b / 1e9, 1)} GB`;
+  if (b >= 1e9) return `${fmtDec(b / 1e9, 2)} GB`;
+  if (b >= 1e6) return `${fmtDec(b / 1e6, 1)} MB`;
+  return `${Math.max(1, Math.round(b / 1e3))} KB`;
+}
+
+const fmtGB = (gbVal) => `${fmtDec(gbVal, 1)} GB`;
+
+function fmtSizeRange(minBytes, maxBytes) {
+  const lo = Number(minBytes) || 0;
+  const hi = Number(maxBytes) || 0;
+  if (lo <= 0 && hi <= 0) return "";
+  if (hi <= 0 || lo === hi) return fmtBytes(lo);
+  if (lo <= 0) return fmtBytes(hi);
+  if (lo >= 1e9 && hi >= 1e9) {
+    const lo1 = fmtDec(lo / 1e9, 1);
+    const hi1 = fmtDec(hi / 1e9, 1);
+    if (lo1 === hi1) return `${fmtDec(lo / 1e9, 2)} – ${fmtDec(hi / 1e9, 2)} GB`;
+    return `${lo1} – ${hi1} GB`;
+  }
+  return `${fmtBytes(lo)} – ${fmtBytes(hi)}`;
+}
+
+const fmtFileSize = (f) => (f?.sizeBytes > 0 ? fmtBytes(f.sizeBytes) : (f?.sizeLabel || ""));
+
+function versionsLabel(verCount, basaltCount = 0) {
+  const v = Number(verCount) || 0;
+  const f = Number(basaltCount) || 0;
+  if (v > 1 && f > v) return tr(`${v} versions (${f} files)`, `${v} Versionen (${f} Dateien)`);
+  if (v === 1 && f > 1) return tr(`1 version (${f} parts)`, `1 Version (${f} Teile)`);
+  if (v === 1) return tr("1 version", "1 Version");
+  return tr(`${v} versions`, `${v} Versionen`);
+}
+
+function summarizeFilesList(files) {
+  if (!Array.isArray(files) || !files.length) return { basaltCount: 0, versionCount: 0, minSizeBytes: 0, maxSizeBytes: 0, sizeLabel: "" };
+  const groups = new Map();
+  const inGroup = new Set();
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    if (f.partsCount > 1) {
+      const m = /^(.+)-(\d{2,})\.basalt$/i.exec(f.fileName || "");
+      const key = m ? m[1].toLowerCase() : `g-${f.fileName}`;
+      if (!groups.has(key)) groups.set(key, f.groupSizeBytes || f.sizeBytes || 0);
+      inGroup.add(i);
+    }
+  }
+  const sizes = [...groups.values()];
+  let verCount = groups.size;
+  for (let i = 0; i < files.length; i++) {
+    if (inGroup.has(i)) continue;
+    verCount++;
+    if (files[i].sizeBytes > 0) sizes.push(files[i].sizeBytes);
+  }
+  let minSizeBytes = 0;
+  let maxSizeBytes = 0;
+  for (const sz of sizes) {
+    if (sz <= 0) continue;
+    if (minSizeBytes === 0 || sz < minSizeBytes) minSizeBytes = sz;
+    if (sz > maxSizeBytes) maxSizeBytes = sz;
+  }
+  return {
+    basaltCount: files.length,
+    versionCount: verCount,
+    minSizeBytes,
+    maxSizeBytes,
+    sizeLabel: fmtSizeRange(minSizeBytes, maxSizeBytes),
+  };
+}
 
 function displayName(m) {
   return String(m.alias || m.fileName).replace(/\.basalt$/i, "").replace(/[-_]+/g, " ");
@@ -397,8 +478,9 @@ function sideHTML() {
   }).join("");
   const noBasalt = !state.hasBasalt;
   const addTip = noBasalt ? tipAttr(tr("Install Basalt or choose your Basalt folder first.", "Installiere zuerst Basalt oder wähle deinen Basalt-Ordner.")) : "";
+  const dlPct = state.download?.active ? `<span class="state">${Math.round(state.download.percent || 0)}%</span>` : "";
   return `${models}
-    <button data-act="view" data-arg="add" aria-current="${state.view === "add"}" ${noBasalt ? "disabled" : ""}${addTip}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 3v12M3 9h12"/></svg>${tr("Add model", "Modell hinzufügen")}</button>`;
+    <button data-act="view" data-arg="add" aria-current="${state.view === "add"}" ${noBasalt ? "disabled" : ""}${addTip}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 3v12M3 9h12"/></svg>${tr("Add model", "Modell hinzufügen")}${dlPct}</button>`;
 }
 
 const gbExact = (n) => n.toLocaleString(tr("en-US", "de-DE"), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -620,41 +702,81 @@ function modelHTML() {
 }
 
 function downloadBarHTML(d) {
-  return `<div class="bar"><i style="width:${d.percent || 0}%"></i></div><div class="muted">${Math.round(d.percent || 0)}${tr("%", " %")}${d.speedMbs ? `, ${num(d.speedMbs)} MB/s` : ""}${d.etaSeconds ? tr(`, about ${num(Math.max(1, d.etaSeconds / 60))} min left`, `, noch etwa ${num(Math.max(1, d.etaSeconds / 60))} Min.`) : ""}</div>`;
+  const parts = [];
+  if (d.totalBytes > 0) {
+    parts.push(`${Math.round(d.percent || 0)}${tr("%", " %")}`);
+    parts.push(`${fmtBytes(d.downloadedBytes || 0)} / ${fmtBytes(d.totalBytes)}`);
+  } else if (d.downloadedBytes > 0) {
+    parts.push(fmtBytes(d.downloadedBytes));
+  } else if (d.status) {
+    parts.push(d.status);
+  }
+  if (d.speedMbs > 0) parts.push(`${num(d.speedMbs)} MB/s`);
+  if (d.etaSeconds > 0) parts.push(tr(`about ${num(Math.max(1, d.etaSeconds / 60))} min left`, `noch etwa ${num(Math.max(1, d.etaSeconds / 60))} Min.`));
+  return `<div class="bar"><i style="width:${d.percent || 0}%"></i></div><div class="muted">${esc(parts.join(" · "))}</div>`;
 }
 
-function hfFilesHTML(repoId) {
+function activeDownloadBannerHTML() {
+  const d = state.download;
+  if (!d?.active) return "";
+  const totalTxt = d.totalBytes > 0 ? ` (${fmtBytes(d.totalBytes)})` : "";
+  return `<section class="panel dl-banner"><p><strong>${tr("Downloading", "Download läuft")}:</strong> ${esc(d.fileName)}${esc(totalTxt)} · <span class="muted">${esc(d.repoId)}</span></p>${downloadBarHTML(d)}<div class="actions"><button class="link" data-act="cancelDownload">${tr("Cancel download", "Download abbrechen")}</button></div></section>`;
+}
+
+function hfFilesHTML(repoId, opts = {}) {
+  const { recommendedFile = "", showRepoLink = false } = opts;
   const entry = state.hfFiles[repoId];
   if (!entry || entry.loading) return `<div class="hf-files"><p class="muted">${tr("Loading .basalt files …", "Lade .basalt-Dateien …")}</p></div>`;
   if (entry.error) return `<div class="hf-files"><p class="muted">${esc(entry.error)}</p></div>`;
   const files = entry.files || [];
   if (!files.length) return `<div class="hf-files"><p class="muted">${tr("No .basalt files found in this repository.", "Keine .basalt-Dateien in diesem Repository gefunden.")}</p></div>`;
+  const summary = summarizeFilesList(files);
+  const rangeTxt = files.length > 1 || files.some((f) => f.partsCount > 1) ? fmtSizeRange(summary.minSizeBytes, summary.maxSizeBytes) : "";
+  const headInfo = [versionsLabel(summary.versionCount, summary.basaltCount), rangeTxt].filter(Boolean).join(" · ");
+  const headHTML = `<div class="hf-files-head"><span class="muted">${esc(headInfo)}</span>${showRepoLink ? `<button class="link" data-act="open" data-arg="${esc(`https://huggingface.co/${repoId}`)}">Hugging Face</button>` : ""}</div>`;
   const d = state.download;
-  return `<ul class="hf-files">${files.map((f) => {
+  return `<div class="hf-files">${headHTML}<ul>${files.map((f) => {
     const fileName = f.fileName || f.path.split("/").pop();
     const active = d?.active && d.repoId === repoId && d.fileName === fileName;
     const installed = f.installed || state.models.some((m) => m.fileName.toLowerCase() === fileName.toLowerCase());
+    const isRec = recommendedFile && fileName.toLowerCase() === recommendedFile.toLowerCase();
+    const partNote = f.partsCount > 1 ? `<div class="muted hf-part-note">${esc(tr(`Part ${f.partNum} of ${f.partsCount} · Total ${fmtBytes(f.groupSizeBytes)}`, `Teil ${f.partNum} von ${f.partsCount} · Gesamt ${fmtBytes(f.groupSizeBytes)}`))}</div>` : "";
     const button = installed ? `<span class="size">${tr("Installed", "Vorhanden")}</span>`
       : active ? `<button class="btn load" data-act="cancelDownload">${tr("Cancel", "Abbrechen")}</button>`
       : `<button class="btn primary load" data-act="downloadHF" data-arg="${esc(`${repoId}|${f.path}`)}" ${d?.active ? "disabled" : ""}>${tr("Download", "Laden")}</button>`;
-    return `<li><div class="text"><div class="mono">${esc(f.path)}</div>${active ? downloadBarHTML(d) : ""}</div><span class="size">${esc(f.sizeLabel || "")}</span>${button}</li>`;
-  }).join("")}</ul>`;
+    return `<li><div class="text"><div class="hf-file-row-top"><span class="mono">${esc(f.path)}</span>${isRec ? `<span class="hf-badge">${tr("Recommended", "Empfohlen")}</span>` : ""}</div>${partNote}${active ? downloadBarHTML(d) : ""}</div><span class="size">${esc(fmtFileSize(f))}</span>${button}</li>`;
+  }).join("")}</ul></div>`;
 }
 
 function hfTabHTML() {
-  const d = state.download;
   const sortSeg = segHTML("hfSort", [["downloads", tr("Popular", "Beliebt")], ["lastModified", tr("Newest", "Neueste")]], state.hfSort, state.hfLoading);
+  const directMeta = state.hfDirectRepo ? state.hfRepoMeta[state.hfDirectRepo] : null;
+  const directSub = directMeta?.basaltCount
+    ? [versionsLabel(directMeta.versionCount, directMeta.basaltCount), fmtSizeRange(directMeta.minSizeBytes, directMeta.maxSizeBytes)].filter(Boolean).join(" · ")
+    : tr("Direct Hugging Face repository", "Direktes Hugging-Face-Repository");
   const directBlock = state.hfDirectRepo && !state.hfResults.some((r) => r.repoId.toLowerCase() === state.hfDirectRepo.toLowerCase())
-    ? `<ul class="rows"><li class="hf-repo"><div class="hf-repo-head"><div class="text"><div class="name">${esc(state.hfDirectRepo)}</div><div class="muted">${tr("Direct Hugging Face repository", "Direktes Hugging-Face-Repository")}</div></div><button class="link" data-act="open" data-arg="${esc(`https://huggingface.co/${state.hfDirectRepo}`)}">Hugging Face</button></div>${hfFilesHTML(state.hfDirectRepo)}</li></ul>`
+    ? `<ul class="rows"><li class="hf-repo"><div class="hf-repo-head"><div class="text"><div class="name">${esc(state.hfDirectRepo)}</div><div class="muted">${esc(directSub)}</div></div><button class="link" data-act="open" data-arg="${esc(`https://huggingface.co/${state.hfDirectRepo}`)}">Hugging Face</button></div>${hfFilesHTML(state.hfDirectRepo)}</li></ul>`
     : "";
-  const activeBanner = d?.active ? `<section class="panel"><p><strong>${tr("Downloading", "Download läuft")}:</strong> ${esc(d.fileName)} (${esc(d.repoId)})</p>${downloadBarHTML(d)}<div class="actions"><button class="link" data-act="cancelDownload">${tr("Cancel download", "Download abbrechen")}</button></div></section>` : "";
   const repoRow = (r) => {
     const open = state.hfOpenRepo === r.repoId;
-    const countLabel = r.basaltCount === 1 ? tr("1 .basalt file", "1 .basalt-Datei") : tr(`${r.basaltCount} .basalt files`, `${r.basaltCount} .basalt-Dateien`);
-    const meta = [countLabel, r.downloads ? `${num(r.downloads)} ${tr("downloads", "Downloads")}` : "", r.likes ? `${num(r.likes)} ${tr("likes", "Likes")}` : ""].filter(Boolean).join(" · ");
+    const cachedMeta = state.hfRepoMeta[r.repoId];
+    const basaltCount = cachedMeta?.basaltCount || r.basaltCount || 0;
+    const verCount = cachedMeta?.versionCount || r.versionCount || basaltCount;
+    const minB = cachedMeta?.minSizeBytes || r.minSizeBytes || 0;
+    const maxB = cachedMeta?.maxSizeBytes || r.maxSizeBytes || 0;
+    const rangeTxt = fmtSizeRange(minB, maxB);
+    const meta = [versionsLabel(verCount, basaltCount), r.downloads ? `${num(r.downloads)} ${tr("downloads", "Downloads")}` : "", r.likes ? `${num(r.likes)} ${tr("likes", "Likes")}` : ""].filter(Boolean).join(" · ");
+    const sizeTip = rangeTxt
+      ? (verCount > 1 ? tr("Download size range across available versions in this repository.", "Downloadgrößen-Spanne der verfügbaren Versionen in diesem Repository.") : tr("Total download size of this model.", "Gesamte Downloadgröße dieses Modells."))
+      : tr("Loading file sizes from Hugging Face …", "Dateigrößen werden von Hugging Face geladen …");
+    const sizeHTML = rangeTxt
+      ? `<span class="hf-size"${tipAttr(sizeTip)}>${esc(rangeTxt)}</span>`
+      : `<span class="hf-size loading"${tipAttr(sizeTip)}>…</span>`;
+    const toggleLabel = open ? tr("Hide", "Ausblenden") : verCount > 1 ? tr("Versions", "Versionen") : tr("Files", "Dateien");
     return `<li class="hf-repo"><div class="hf-repo-head"><div class="text"><div class="name">${esc(r.repoId)}</div><div class="muted">${esc(meta)}</div></div>
+      ${sizeHTML}
       <button class="link" data-act="open" data-arg="${esc(r.url)}">HF</button>
-      <button class="btn" data-act="toggleHFRepo" data-arg="${esc(r.repoId)}">${open ? tr("Hide files", "Ausblenden") : tr("Files", "Dateien")}</button></div>
+      <button class="btn" data-act="toggleHFRepo" data-arg="${esc(r.repoId)}">${toggleLabel}</button></div>
       ${open ? hfFilesHTML(r.repoId) : ""}</li>`;
   };
   let body = "";
@@ -665,7 +787,6 @@ function hfTabHTML() {
 
   return `<p class="lede">${tr("Search all Basalt models on Hugging Face, or paste a repository (owner/repo) or URL to load its files directly.", "Suche alle Basalt-Modelle auf Hugging Face oder füge ein Repository (Besitzer/Repo) bzw. eine URL ein, um die Dateien direkt zu laden.")}</p>
     <div class="panel hf-warn"><p class="warn-note">${tr("Third-party uploads: Hugging Face results are community models and are not vetted by Basalt or Basalt Manager. Only download packs from authors you trust — unofficial files may not load or may behave unexpectedly.", "Drittanbieter-Modelle: Die Hugging-Face-Suche zeigt Community-Uploads, die weder von Basalt noch vom Basalt Manager geprüft werden. Lade nur Packs von Autoren, denen du vertraust — inoffizielle Dateien starten möglicherweise nicht oder verhalten sich unerwartet.")}</p></div>
-    ${activeBanner}
     <div class="hf-bar"><input id="hf-query" class="field" type="search" value="${esc(state.hfQuery)}" placeholder="${tr("Search (e.g. qwen4, mistral) or paste owner/repo / URL", "Suchen (z. B. qwen4, mistral) oder Besitzer/Repo / URL einfügen")}" autocomplete="off"><button class="btn primary" data-act="hfSearch" ${state.hfLoading ? "disabled" : ""}>${state.hfLoading ? tr("Searching …", "Suche …") : tr("Search", "Suchen")}</button></div>
     <div class="hf-tools">${sortSeg}<span class="muted">${state.hfResults.length ? tr(`${state.hfResults.length} repositories with .basalt files`, `${state.hfResults.length} Repositories mit .basalt-Dateien`) : ""}</span></div>
     ${directBlock}${body}`;
@@ -675,23 +796,37 @@ function addHTML() {
   const hw = state.hardware;
   const tabSeg = segHTML("addTab", [["catalog", tr("Recommended", "Empfohlen")], ["hf", "Hugging Face"]], state.addTab, false);
   const header = `<header class="head"><div class="head-row"><h1>${tr("Add model", "Modell hinzufügen")}</h1><div class="actions">${tabSeg}${state.addTab === "catalog" ? `<button class="btn" data-act="reloadCatalog" ${state.reloadingCatalog ? "disabled" : ""}>${state.reloadingCatalog ? tr("Refreshing …", "Wird aktualisiert …") : tr("Refresh list", "Liste aktualisieren")}</button>` : ""}</div></div></header>`;
+  const dlBanner = activeDownloadBannerHTML();
   if (state.addTab === "hf") {
-    return `<div class="page">${header}${hfTabHTML()}</div>`;
+    return `<div class="page">${header}${dlBanner}${hfTabHTML()}</div>`;
   }
   const good = state.catalog.filter((c) => c.repoId && (c.fitLevel === "ideal" || c.fitLevel === "tight"));
   const rest = state.catalog.filter((c) => !good.includes(c));
   const d = state.download;
   const row = (c) => {
     const active = d?.active && d.repoId === c.repoId && d.fileName === c.defaultFile;
+    const open = state.catOpenId === c.id;
+    const cachedMeta = c.repoId ? state.hfRepoMeta[c.repoId] : null;
+    const verCount = cachedMeta?.versionCount || c.versionCount || 0;
+    const basaltCount = cachedMeta?.basaltCount || (c.packs?.length || 0);
+    const metaParts = [];
+    if (c.defaultFile) metaParts.push(c.defaultFile);
+    if (verCount > 1) metaParts.push(versionsLabel(verCount, basaltCount));
+    const rangeTxt = cachedMeta?.minSizeBytes > 0 ? fmtSizeRange(cachedMeta.minSizeBytes, cachedMeta.maxSizeBytes) : "";
+    if (verCount > 1 && rangeTxt) metaParts.push(rangeTxt);
+    const metaHTML = metaParts.length ? `<div class="muted cat-meta">${esc(metaParts.join(" · "))}</div>` : "";
+    const versionsBtn = c.repoId
+      ? `<button class="link cat-versions-btn" data-act="toggleCatalogRepo" data-arg="${esc(c.id)}"${tipAttr(tr("Show all .basalt versions and download sizes on Hugging Face.", "Alle .basalt-Versionen und Downloadgrößen auf Hugging Face anzeigen."))}>${open ? tr("Hide", "Ausblenden") : verCount > 1 ? tr(`${verCount} versions`, `${verCount} Versionen`) : tr("HF files", "HF-Dateien")}</button>`
+      : "";
     const button = c.installed ? `<span class="size">${tr("Installed", "Vorhanden")}</span>`
       : active ? `<button class="btn load" data-act="cancelDownload">${tr("Cancel", "Abbrechen")}</button>`
       : c.repoId && c.defaultFile ? `<button class="btn primary load" data-act="download" data-arg="${esc(c.id)}" ${d?.active ? "disabled" : ""}>${tr("Download", "Laden")}</button>`
       : c.pack ? `<button class="btn load" data-act="open" data-arg="${esc(c.pack)}">${tr("Website", "Webseite")}</button>` : "";
-    return `<li><div class="text"><div class="name">${esc(c.name)}</div><div class="muted">${esc(String(good.includes(c) ? NOTES[c.id] || c.fitText : c.fitText).replaceAll(">= ", tr("at least ", "mindestens ")))}</div>
-      ${active ? downloadBarHTML(d) : ""}</div>
-      <span class="size">${c.sizeGb ? gb(c.sizeGb) : ""}</span>${button}</li>`;
+    return `<li class="cat-item"><div class="cat-row-head"><div class="text"><div class="name">${esc(c.name)}</div><div class="muted">${esc(String(good.includes(c) ? NOTES[c.id] || c.fitText : c.fitText).replaceAll(">= ", tr("at least ", "mindestens ")))}</div>${metaHTML}${active ? downloadBarHTML(d) : ""}</div>
+      <div class="cat-side">${versionsBtn}<span class="size">${c.sizeGb ? fmtGB(c.sizeGb) : ""}</span>${button}</div></div>
+      ${open && c.repoId ? hfFilesHTML(c.repoId, { recommendedFile: c.defaultFile, showRepoLink: true }) : ""}</li>`;
   };
-  return `<div class="page">${header}<p class="lede">${tr("These models run on your PC", "Diese Modelle laufen auf deinem PC")}${hw?.gpu?.name && hw.gpu.totalMib ? tr(` with ${esc(hw.gpu.name.replace(/NVIDIA |GeForce /g, ""))}, ${Math.round(hw.gpu.totalMib / 1024)} GB, and ${Math.round(hw.ramTotalGb)} GB of usable system memory`, ` mit ${esc(hw.gpu.name.replace(/NVIDIA |GeForce /g, ""))}, ${Math.round(hw.gpu.totalMib / 1024)} GB, und ${Math.round(hw.ramTotalGb)} GB nutzbarem Arbeitsspeicher`) : ""}.</p>
+  return `<div class="page">${header}${dlBanner}<p class="lede">${tr("These models run on your PC", "Diese Modelle laufen auf deinem PC")}${hw?.gpu?.name && hw.gpu.totalMib ? tr(` with ${esc(hw.gpu.name.replace(/NVIDIA |GeForce /g, ""))}, ${Math.round(hw.gpu.totalMib / 1024)} GB, and ${Math.round(hw.ramTotalGb)} GB of usable system memory`, ` mit ${esc(hw.gpu.name.replace(/NVIDIA |GeForce /g, ""))}, ${Math.round(hw.gpu.totalMib / 1024)} GB, und ${Math.round(hw.ramTotalGb)} GB nutzbarem Arbeitsspeicher`) : ""}.</p>
     <ul class="rows">${(state.showAll ? [...good, ...rest] : good).map(row).join("")}</ul>
     <button class="link strong" style="align-self:flex-start" data-act="showAll">${state.showAll ? tr("Show only models that fit", "Nur passende zeigen") : tr("Also show models that do not fit well", "Auch Modelle zeigen, die nicht gut passen")}</button></div>`;
 }
@@ -1244,6 +1379,18 @@ const actions = {
     render();
     await loadHFFiles(repoId, false);
   },
+  async toggleCatalogRepo(id) {
+    if (state.catOpenId === id) {
+      state.catOpenId = "";
+      render();
+      return;
+    }
+    const c = state.catalog.find((x) => x.id === id);
+    if (!c?.repoId) return;
+    state.catOpenId = id;
+    render();
+    await loadHFFiles(c.repoId, false);
+  },
   cancelDownload: () => CancelDownload(),
   async toggle(key) {
     if (key === "idle") state.form.idleUnload = state.form.idleUnload > 0 ? 0 : 600;
@@ -1529,7 +1676,21 @@ async function runHFSearch() {
   state.hfError = "";
   render();
   try {
-    state.hfResults = (await SearchHFBasaltModels(state.hfQuery, state.hfSort)) || [];
+    const results = (await SearchHFBasaltModels(state.hfQuery, state.hfSort)) || [];
+    state.hfResults = results;
+    const nextMeta = { ...state.hfRepoMeta };
+    for (const r of results) {
+      if (r.minSizeBytes > 0) {
+        nextMeta[r.repoId] = {
+          basaltCount: r.basaltCount,
+          versionCount: r.versionCount || r.basaltCount,
+          minSizeBytes: r.minSizeBytes,
+          maxSizeBytes: r.maxSizeBytes,
+          sizeLabel: r.sizeLabel || fmtSizeRange(r.minSizeBytes, r.maxSizeBytes),
+        };
+      }
+    }
+    state.hfRepoMeta = nextMeta;
     state.hfLoaded = true;
   } catch (err) {
     state.hfError = String(err);
@@ -1546,6 +1707,9 @@ async function loadHFFiles(repoId, force = false) {
   try {
     const files = (await FetchHFFiles(repoId)) || [];
     state.hfFiles = { ...state.hfFiles, [repoId]: { loading: false, error: "", files } };
+    if (files.length) {
+      state.hfRepoMeta = { ...state.hfRepoMeta, [repoId]: summarizeFilesList(files) };
+    }
   } catch (err) {
     state.hfFiles = { ...state.hfFiles, [repoId]: { loading: false, error: String(err), files: [] } };
   }
@@ -1565,6 +1729,17 @@ async function settingChanged(key) {
 // ------------------------------------------------------------------ Backend events
 function setModels(models) {
   state.models = models || [];
+  const installedSet = new Set(state.models.map((m) => String(m.fileName || "").toLowerCase()));
+  const openCatRepo = state.catOpenId ? (state.catalog.find((c) => c.id === state.catOpenId)?.repoId || "") : "";
+  const nextHFFiles = {};
+  for (const [repoId, entry] of Object.entries(state.hfFiles)) {
+    if (repoId === state.hfOpenRepo || repoId === state.hfDirectRepo || repoId === openCatRepo) {
+      nextHFFiles[repoId] = entry?.files
+        ? { ...entry, files: entry.files.map((f) => ({ ...f, installed: installedSet.has(String(f.fileName || f.path.split("/").pop()).toLowerCase()) })) }
+        : entry;
+    }
+  }
+  state.hfFiles = nextHFFiles;
   if (!modelAt(state.selected)) state.selected = state.models[0]?.path || "";
   render();
   refreshAuto();
@@ -1659,6 +1834,27 @@ function subscribe() {
   EventsOn("auto:plan", (path) => { if (path === state.selected) refreshAuto(path); });
   EventsOn("models:updated", setModels);
   EventsOn("catalog:updated", (c) => { state.catalog = c || []; render(); });
+  EventsOn("hf:repoSizes", (updates) => {
+    if (!Array.isArray(updates) || !updates.length) return;
+    const nextMeta = { ...state.hfRepoMeta };
+    const nextFiles = { ...state.hfFiles };
+    for (const u of updates) {
+      if (!u?.repoId) continue;
+      nextMeta[u.repoId] = {
+        basaltCount: u.basaltCount || 0,
+        versionCount: u.versionCount || u.basaltCount || 0,
+        minSizeBytes: u.minSizeBytes || 0,
+        maxSizeBytes: u.maxSizeBytes || 0,
+        sizeLabel: u.sizeLabel || fmtSizeRange(u.minSizeBytes, u.maxSizeBytes),
+      };
+      if (Array.isArray(u.files) && u.files.length && !nextFiles[u.repoId]?.loading) {
+        nextFiles[u.repoId] = { loading: false, error: "", files: u.files };
+      }
+    }
+    state.hfRepoMeta = nextMeta;
+    state.hfFiles = nextFiles;
+    render();
+  });
   EventsOn("release:updated", (r) => { state.release = r; render(); });
 }
 

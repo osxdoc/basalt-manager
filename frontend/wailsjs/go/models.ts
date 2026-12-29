@@ -277,6 +277,7 @@ export namespace main {
 	    seed: string;
 	    community: boolean;
 	    submitter: string;
+	    notes?: string;
 	    communityDir: string;
 	
 	    static createFrom(source: any = {}) {
@@ -291,6 +292,7 @@ export namespace main {
 	        this.seed = source["seed"];
 	        this.community = source["community"];
 	        this.submitter = source["submitter"];
+	        this.notes = source["notes"];
 	        this.communityDir = source["communityDir"];
 	    }
 	}
@@ -304,11 +306,13 @@ export namespace main {
 	    maxGpus: number;
 	    expertsInRam: boolean;
 	    pack: string;
+	    packs?: string[];
 	    repoId: string;
 	    guide: string;
 	    sizeGb: number;
 	    sizeLabel: string;
 	    defaultFile: string;
+	    versionCount: number;
 	    note: string;
 	    fitText: string;
 	    fitLevel: string;
@@ -329,11 +333,13 @@ export namespace main {
 	        this.maxGpus = source["maxGpus"];
 	        this.expertsInRam = source["expertsInRam"];
 	        this.pack = source["pack"];
+	        this.packs = source["packs"];
 	        this.repoId = source["repoId"];
 	        this.guide = source["guide"];
 	        this.sizeGb = source["sizeGb"];
 	        this.sizeLabel = source["sizeLabel"];
 	        this.defaultFile = source["defaultFile"];
+	        this.versionCount = source["versionCount"];
 	        this.note = source["note"];
 	        this.fitText = source["fitText"];
 	        this.fitLevel = source["fitLevel"];
@@ -427,6 +433,7 @@ export namespace main {
 	    supportsMultiSlot: boolean;
 	    supportsNvfp4Kv: boolean;
 	    supportsAdaptive: boolean;
+	    supportsProfileSave: boolean;
 	    supportsRelaxedDraft: boolean;
 	    supportsLossyRouting: boolean;
 	    maxContextCap: number;
@@ -457,6 +464,7 @@ export namespace main {
 	        this.supportsMultiSlot = source["supportsMultiSlot"];
 	        this.supportsNvfp4Kv = source["supportsNvfp4Kv"];
 	        this.supportsAdaptive = source["supportsAdaptive"];
+	        this.supportsProfileSave = source["supportsProfileSave"];
 	        this.supportsRelaxedDraft = source["supportsRelaxedDraft"];
 	        this.supportsLossyRouting = source["supportsLossyRouting"];
 	        this.maxContextCap = source["maxContextCap"];
@@ -629,6 +637,10 @@ export namespace main {
 	    fileName: string;
 	    sizeBytes: number;
 	    sizeLabel: string;
+	    partNum?: number;
+	    partsCount?: number;
+	    groupSizeBytes?: number;
+	    groupSizeLabel?: string;
 	    installed: boolean;
 	
 	    static createFrom(source: any = {}) {
@@ -641,6 +653,10 @@ export namespace main {
 	        this.fileName = source["fileName"];
 	        this.sizeBytes = source["sizeBytes"];
 	        this.sizeLabel = source["sizeLabel"];
+	        this.partNum = source["partNum"];
+	        this.partsCount = source["partsCount"];
+	        this.groupSizeBytes = source["groupSizeBytes"];
+	        this.groupSizeLabel = source["groupSizeLabel"];
 	        this.installed = source["installed"];
 	    }
 	}
@@ -652,6 +668,10 @@ export namespace main {
 	    likes: number;
 	    lastModified: string;
 	    basaltCount: number;
+	    versionCount: number;
+	    minSizeBytes?: number;
+	    maxSizeBytes?: number;
+	    sizeLabel?: string;
 	    url: string;
 	
 	    static createFrom(source: any = {}) {
@@ -667,6 +687,10 @@ export namespace main {
 	        this.likes = source["likes"];
 	        this.lastModified = source["lastModified"];
 	        this.basaltCount = source["basaltCount"];
+	        this.versionCount = source["versionCount"];
+	        this.minSizeBytes = source["minSizeBytes"];
+	        this.maxSizeBytes = source["maxSizeBytes"];
+	        this.sizeLabel = source["sizeLabel"];
 	        this.url = source["url"];
 	    }
 	}
@@ -823,6 +847,7 @@ export namespace main {
 	    poolWorkers?: string;
 	    poolAffinity?: string;
 	    reasoningEffort?: string;
+	    terse?: boolean;
 	    reasoningBudgetTokens?: string;
 	    reasoningWrapUp?: string;
 	    thinkingLoopTokens?: string;
@@ -906,6 +931,7 @@ export namespace main {
 	    promptCache?: string;
 	    checkpointPoolMib?: string;
 	    promptCacheEvery?: string;
+	    lateEditCheckpoint?: boolean;
 	    promptCacheRoot?: string;
 	    turnToken?: string;
 	    tailRoleToken?: string;
@@ -932,6 +958,7 @@ export namespace main {
 	    minFreeVramMib?: string;
 	    stallSeconds?: string;
 	    requestLines?: boolean;
+	    logColors?: string;
 	    idleSleep?: string;
 	    modelCacheMib?: string;
 	    totalsFile?: string;
@@ -940,11 +967,11 @@ export namespace main {
 	    costOut?: string;
 	    costCacheWrite?: string;
 	    costCacheHit?: string;
-	    controlVector?: string;
-	    controlVectorScaled?: string;
-	    controlVectorLayerRange?: string;
-	    cvecMode?: string;
-	    cvecDir?: string;
+	    adapter?: string;
+	    adapterScale?: string;
+	    adapterLayers?: string;
+	    adapterMode?: string;
+	    adapterDecodeOnly?: boolean;
 	    gapWarnings?: string;
 	    traceRing?: string;
 	    traceDir?: string;
@@ -994,6 +1021,7 @@ export namespace main {
 	        this.poolWorkers = source["poolWorkers"];
 	        this.poolAffinity = source["poolAffinity"];
 	        this.reasoningEffort = source["reasoningEffort"];
+	        this.terse = source["terse"];
 	        this.reasoningBudgetTokens = source["reasoningBudgetTokens"];
 	        this.reasoningWrapUp = source["reasoningWrapUp"];
 	        this.thinkingLoopTokens = source["thinkingLoopTokens"];
@@ -1077,6 +1105,7 @@ export namespace main {
 	        this.promptCache = source["promptCache"];
 	        this.checkpointPoolMib = source["checkpointPoolMib"];
 	        this.promptCacheEvery = source["promptCacheEvery"];
+	        this.lateEditCheckpoint = source["lateEditCheckpoint"];
 	        this.promptCacheRoot = source["promptCacheRoot"];
 	        this.turnToken = source["turnToken"];
 	        this.tailRoleToken = source["tailRoleToken"];
@@ -1103,6 +1132,7 @@ export namespace main {
 	        this.minFreeVramMib = source["minFreeVramMib"];
 	        this.stallSeconds = source["stallSeconds"];
 	        this.requestLines = source["requestLines"];
+	        this.logColors = source["logColors"];
 	        this.idleSleep = source["idleSleep"];
 	        this.modelCacheMib = source["modelCacheMib"];
 	        this.totalsFile = source["totalsFile"];
@@ -1111,11 +1141,11 @@ export namespace main {
 	        this.costOut = source["costOut"];
 	        this.costCacheWrite = source["costCacheWrite"];
 	        this.costCacheHit = source["costCacheHit"];
-	        this.controlVector = source["controlVector"];
-	        this.controlVectorScaled = source["controlVectorScaled"];
-	        this.controlVectorLayerRange = source["controlVectorLayerRange"];
-	        this.cvecMode = source["cvecMode"];
-	        this.cvecDir = source["cvecDir"];
+	        this.adapter = source["adapter"];
+	        this.adapterScale = source["adapterScale"];
+	        this.adapterLayers = source["adapterLayers"];
+	        this.adapterMode = source["adapterMode"];
+	        this.adapterDecodeOnly = source["adapterDecodeOnly"];
 	        this.gapWarnings = source["gapWarnings"];
 	        this.traceRing = source["traceRing"];
 	        this.traceDir = source["traceDir"];

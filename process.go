@@ -596,13 +596,15 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 			if (mDrafter == "dflash2" || mDrafter == "mtp") && m.SupportsDrafterChoice {
 				entry["drafter"] = mDrafter
 			} else if mDrafter == "dmtp" && m.Arch == "qwen4exp" {
-				entry["drafter"] = "dmtp"
+				if d, _ := drafterFor(m, form, "dmtp"); d != "" {
+					entry["drafter"] = d
+				}
 			}
 			if mHasSpec && mSpecVal >= 0 {
 				entry["spec"] = mSpecVal
 			}
 		}
-		if v, _ := visionFor(m, mVision); v != "" && !oneSlotOnly {
+		if v, _ := visionFor(m, mVision); v != "" {
 			entry["vision"] = v
 			if v != "dynamic" && strings.TrimSpace(form.VisionExe) != "" {
 				entry["vision-exe"] = strings.TrimSpace(form.VisionExe)
@@ -610,6 +612,12 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 		}
 		if m.SupportsMultiSlot && mSlots > 1 && !oneSlotOnly {
 			entry["max-running"] = mSlots
+		}
+		if v, ok, _ := kvResidentFor(m, form); ok {
+			entry["kv-resident"] = v
+		}
+		if v, ok, _ := adapterFor(m, form); ok {
+			entry["adapter"] = v
 		}
 		if dir, _ := kvDiskFor(m, form); dir != "" {
 			entry["kv-disk"] = dir
@@ -667,7 +675,7 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 				}
 			}
 		}
-		if hasOv && ov.LearnProfile && m.SupportsAdaptive && hasSpilledExperts(m) && strings.TrimSpace(form.ExpertProfileSave) == "" {
+		if hasOv && ov.LearnProfile && m.SupportsProfileSave && hasSpilledExperts(m) && strings.TrimSpace(form.ExpertProfileSave) == "" {
 			entry["expert-profile-save"] = learnedProfileRelPath(a.basaltDir, cfgParent, m.FileName)
 		}
 
@@ -775,6 +783,9 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 	if s := strings.ToLower(strings.TrimSpace(form.ReasoningEffort)); s != "" && s != "auto" {
 		engineCfg["reasoning-effort"] = s
 	}
+	if form.Terse {
+		engineCfg["terse"] = true
+	}
 	if v, ok := parseOptInt(form.ReasoningBudgetTokens); ok && v >= 0 {
 		engineCfg["reasoning-budget-tokens"] = v
 	}
@@ -830,10 +841,7 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 		engineCfg["seed"] = v
 	}
 
-	// KV-Resident & RoPE / YaRN
-	if v, ok := parseOptInt(form.KVResident); ok && v > 0 {
-		engineCfg["kv-resident"] = v
-	}
+	// RoPE / YaRN (kv-resident is written per model via kvResidentFor)
 	if s := strings.ToLower(strings.TrimSpace(form.RopeScaling)); s != "" && s != "auto" {
 		engineCfg["rope-scaling"] = s
 	}
@@ -995,6 +1003,9 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 	if v, ok := parseOptInt(form.PromptCacheEvery); ok && v >= 0 {
 		engineCfg["prompt-cache-every"] = v
 	}
+	if form.LateEditCheckpoint {
+		engineCfg["late-edit-checkpoint"] = true
+	}
 	if v, ok := parseOptInt(form.PromptCacheRoot); ok && v >= 0 {
 		engineCfg["prompt-cache-root"] = v
 	}
@@ -1025,24 +1036,7 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 		engineCfg["stall-seconds"] = explicitStall
 	}
 
-	// Control Vectors
-	if s := strings.TrimSpace(form.ControlVector); s != "" {
-		engineCfg["control-vector"] = s
-	}
-	if s := strings.TrimSpace(form.ControlVectorScaled); s != "" {
-		engineCfg["control-vector-scaled"] = s
-	}
-	if pair, ok := parseIntPair(form.ControlVectorLayerRange); ok {
-		engineCfg["control-vector-layer-range"] = pair
-	}
-	if s := strings.ToLower(strings.TrimSpace(form.CvecMode)); s == "add" || s == "project" {
-		engineCfg["cvec-mode"] = s
-	}
-	if s := strings.TrimSpace(form.CvecDir); s != "" {
-		engineCfg["cvec-dir"] = s
-	}
-
-	// Diagnostics & Flight Recorder
+	// Diagnostics & Flight Recorder (adapters are written per model via adapterFor)
 	if v, ok := parseOptBoolOrNum(form.GapWarnings); ok {
 		engineCfg["gap-warnings"] = v
 	}
@@ -1118,6 +1112,9 @@ func (a *App) buildConfigMap(form ServerConfigForm, configTargetPath string) (ma
 	}
 	if form.RequestLines {
 		serverCfg["request-lines"] = true
+	}
+	if s := strings.ToLower(strings.TrimSpace(form.LogColors)); s == "auto" || s == "on" || s == "off" {
+		serverCfg["log-colors"] = s
 	}
 	if v, ok := parseOptInt(form.ModelCacheMiB); ok && v > 0 {
 		serverCfg["model-cache-mib"] = v
@@ -1285,17 +1282,28 @@ func formatWindowsCmdLine(exe string, args []string) string {
 
 func engineFlagSupportedByArch(key, arch string) bool {
 	switch key {
-	case "resident-experts", "mmap-experts", "resident-cpu-experts",
-		"vram-elastic", "vram-segment-mib", "ple-row-cache", "ple-inflight",
+	case "resident-experts", "resident-cpu-experts",
+		"vram-elastic", "vram-segment-mib", "ple-inflight",
 		"adapt-every", "adapt-swaps", "adapt-decay", "prefill", "prefill-cpu-share",
 		"short-read", "mtp-max-t", "mtp-window", "dmtp-weights",
-		"prompt-cache-every", "peer-exclusive", "no-prompt-split", "peer-adapt-swaps",
-		"shared-expert-arena", "expert-profile-save", "expert-profile-save-every",
-		"control-vector", "control-vector-scaled", "control-vector-layer-range",
-		"cvec-mode", "cvec-dir", "decode-timing", "profile", "wait-stats",
+		"peer-exclusive", "no-prompt-split", "peer-adapt-swaps",
+		"shared-expert-arena", "terse",
+		"decode-timing", "profile", "wait-stats",
 		"relaxed-drafting", "drafter", "kv-disk":
 		return arch == "qwen4exp"
-	case "kv-resident", "rope-scaling", "rope-scale", "rope-freq-base", "rope-freq-scale",
+	case "mmap-experts":
+		return arch == "qwen4exp" || arch == "mistral5"
+	case "expert-profile-save", "expert-profile-save-every", "ple-row-cache":
+		return arch == "qwen4exp" || arch == "deepseek41"
+	case "prompt-cache-every":
+		return arch == "qwen4exp" || arch == "museglimmer"
+	case "late-edit-checkpoint":
+		return arch == "mistral5" || arch == "museglimmer"
+	case "adapter":
+		return archSupportsAdapter[arch]
+	case "kv-resident":
+		return arch == "qwen4exp" || arch == "qwen35" || arch == "qwen35moe" || arch == "mistral5" || arch == "museglimmer"
+	case "rope-scaling", "rope-scale", "rope-freq-base", "rope-freq-scale",
 		"yarn-orig-ctx", "yarn-ext-factor", "yarn-attn-factor", "yarn-beta-fast", "yarn-beta-slow":
 		return arch == "qwen4exp" || arch == "qwen35" || arch == "qwen35moe"
 	case "ple-io":
@@ -1311,9 +1319,46 @@ func engineFlagSupportedByArch(key, arch string) bool {
 	case "max-running":
 		return arch != "ernie55" && arch != "glm5next"
 	case "suffix-draft":
-		return arch != "glm5next"
+		return arch != "glm5next" && arch != "mistral5" && arch != "museglimmer"
 	default:
 		return true
+	}
+}
+
+func formatAdapterCLIArg(v interface{}) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case map[string]interface{}:
+		file, _ := t["file"].(string)
+		if file == "" {
+			return ""
+		}
+		parts := []string{file}
+		if s, ok := t["scale"]; ok {
+			parts = append(parts, "scale="+formatScalarCLIValue(s))
+		}
+		if rawLayers, ok := t["layers"]; ok {
+			switch l := rawLayers.(type) {
+			case []int:
+				if len(l) == 2 {
+					parts = append(parts, fmt.Sprintf("layers=%d-%d", l[0], l[1]))
+				}
+			case []interface{}:
+				if len(l) == 2 {
+					parts = append(parts, fmt.Sprintf("layers=%s-%s", formatScalarCLIValue(l[0]), formatScalarCLIValue(l[1])))
+				}
+			}
+		}
+		if m, ok := t["mode"].(string); ok && m != "" {
+			parts = append(parts, "mode="+m)
+		}
+		if d, ok := t["decode-only"].(bool); ok && d {
+			parts = append(parts, "decode-only=1")
+		}
+		return strings.Join(parts, ",")
+	default:
+		return ""
 	}
 }
 
@@ -1369,17 +1414,18 @@ func buildDirectCLIArgs(m LocalModel, cfg map[string]interface{}, serveCLIArgs [
 				if len(t) == 0 {
 					continue
 				}
-				if k == "control-vector-layer-range" {
-					args = append(args, flag)
-					for _, n := range t {
-						args = append(args, strconv.Itoa(n))
+				nums := make([]string, len(t))
+				for i, n := range t {
+					nums[i] = strconv.Itoa(n)
+				}
+				args = append(args, flag, strings.Join(nums, ","))
+			case map[string]interface{}:
+				if k == "adapter" {
+					if val := formatAdapterCLIArg(t); val != "" {
+						args = append(args, flag, val)
 					}
 				} else {
-					nums := make([]string, len(t))
-					for i, n := range t {
-						nums[i] = strconv.Itoa(n)
-					}
-					args = append(args, flag, strings.Join(nums, ","))
+					args = append(args, flag, formatScalarCLIValue(v))
 				}
 			default:
 				args = append(args, flag, formatScalarCLIValue(v))
@@ -1804,6 +1850,9 @@ func buildBenchArgs(selected LocalModel, opts BenchOptions, form ServerConfigFor
 		}
 		// basalt-bench --community refuses -t, -p, -r, --seed and any engine flags after --
 		args = append(args, "--community", "--submitter", sub)
+		if notes := strings.TrimSpace(opts.Notes); notes != "" {
+			args = append(args, "--notes", notes)
+		}
 		if dir := strings.TrimSpace(opts.CommunityDir); dir != "" {
 			args = append(args, "--community-dir", dir)
 		}
